@@ -303,17 +303,28 @@ void TypingEngine::workerLoop() {
 
 bool TypingEngine::interruptibleDelay(uint32_t ms) {
     if (ms == 0) return !abortRequested_;
-    uint32_t notified = 0;
-    BaseType_t gotNotify = xTaskNotifyWait(
-        0,
-        NOTIFY_ABORT_BIT,
-        &notified,
-        pdMS_TO_TICKS(ms)
-    );
-    if (gotNotify == pdTRUE && (notified & NOTIFY_ABORT_BIT)) {
-        return false;
+    const TickType_t startTick  = xTaskGetTickCount();
+    const TickType_t totalTicks = pdMS_TO_TICKS(ms);
+
+    while (!abortRequested_) {
+        TickType_t elapsed = xTaskGetTickCount() - startTick;
+        if (elapsed >= totalTicks) {
+            return true;
+        }
+        TickType_t remaining = totalTicks - elapsed;
+        uint32_t notified = 0;
+        BaseType_t gotNotify = xTaskNotifyWait(
+            0,
+            NOTIFY_ABORT_BIT | NOTIFY_WORK_BIT,
+            &notified,
+            remaining
+        );
+        if (gotNotify == pdTRUE && (notified & NOTIFY_ABORT_BIT)) {
+            return false;
+        }
+        // Woken by NOTIFY_WORK_BIT (new BLE packet arrived) -> keep waiting remaining ticks!
     }
-    return !abortRequested_;
+    return false;
 }
 
 void TypingEngine::executeBurstByte(uint8_t ch) {
