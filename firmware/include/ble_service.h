@@ -28,6 +28,7 @@ public:
     void handleAuthComplete(uint16_t connHandle, bool encrypted, bool authenticated, const uint8_t* peerAddr, uint8_t peerAddrType);
     void handleHidCmdWrite(const uint8_t* data, size_t len);
     void handleTextTxWrite(const uint8_t* data, size_t len);
+    void handleAsciiBurstWrite(const uint8_t* data, size_t len);
     void handleControlWrite(const uint8_t* data, size_t len);
 
 private:

@@ -20,10 +20,11 @@
 | Name | UUID | Properties | Security | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **Main Service** | `7a5c0001-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Primary | — | Invisible Hand Service |
-| **`HID_CMD`** | `7a5c0002-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write, WriteNR | Enc + Auth | Packed binary HID action stream |
-| **`TEXT_TX`** | `7a5c0003-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write | Enc + Auth | Plain ASCII text (for quick testing via nRF Connect / LightBlue) |
-| **`CONTROL`** | `7a5c0004-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write | Enc + Auth | Immediate out-of-band control (Abort, Delay config, Bootloader) |
-| **`STATUS`** | `7a5c0005-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Read, Notify | Enc + Auth | Real-time USB state, PC Keyboard LEDs, and queue capacity |
+| **`HID_CMD`** | `7a5c0002-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write, WriteNR | Enc | Packed binary HID action stream |
+| **`TEXT_TX`** | `7a5c0003-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write | Enc | Plain ASCII text (for quick testing) |
+| **`CONTROL`** | `7a5c0004-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write | Enc | Immediate out-of-band control (Abort, Delay config, Burst timing, Bootloader) |
+| **`STATUS`** | `7a5c0005-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Read, Notify | Enc | Real-time USB state, PC Keyboard LEDs, queue & 64KB burst spool capacity |
+| **`ASCII_BURST`** | `7a5c0006-4b3e-4f1a-9c2d-8e7b6a5d4c3b` | Write, WriteNR | Enc | Raw pure-ASCII stream into 64KB autonomous SRAM spool (zero Shift stagger, 1–2ms USB pace) |
 
 ---
 
@@ -79,20 +80,21 @@ Commands written to `CONTROL` execute **immediately** (bypassing the typing queu
 | `0x02` | `SET_DELAY` | `<press_ms:u16> <gap_ms:u16>` | Update default `press_ms` (`5..200`) and `gap_ms` (`5..500`). |
 | `0x03` | `RELEASE_ALL` | — | Immediately release all keys (does not clear queue). |
 | `0x04` | `PING_STATUS` | — | Force an immediate `STATUS` notification. |
+| `0x05` | `SET_BURST_TIMING` | `<press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8>` | Configure `ASCII_BURST` timings (`press/gap`: `0..50ms`, `enter`: `5..250ms`). |
 | `0xFE` | `REBOOT` | — | Restart ESP32-S3 cleanly. |
 | `0xFF` | `ENTER_BOOTLOADER` | — | Reboot ESP32-S3 into USB ROM Download Mode (useful for flashing `release` builds). |
 
 ---
 
-## 5. `STATUS` Characteristic Payload (8 Bytes)
+## 5. `STATUS` Characteristic Payload (12 Bytes, v2)
 
 ```text
 Offset  Type     Field
 ------  -------  ---------------------------------------------------------
-0       uint8    protocol_version (0x01)
+0       uint8    protocol_version (0x02)
 1       uint8    flags:
                    bit 0 (0x01): usb_mounted
-                   bit 1 (0x02): queue_busy
+                   bit 1 (0x02): queue_busy (HID queue OR 64KB burst spool active)
                    bit 2 (0x04): pairing_window_active
 2       uint8    hid_leds (from PC USB HID Output Report):
                    bit 0 (0x01): Num Lock
@@ -101,8 +103,10 @@ Offset  Type     Field
                    bit 3 (0x08): Compose
                    bit 4 (0x10): Kana
 3       uint8    reserved (0x00)
-4..5    uint16   queue_used (pending actions in dongle queue)
-6..7    uint16   queue_free (free slots for client flow control)
+4..5    uint16   queue_used (pending HID actions in 1024-op queue)
+6..7    uint16   queue_free (free slots in HID queue)
+8..9    uint16   burst_used (pending ASCII bytes in 64KB SRAM spool)
+10..11  uint16   burst_free (free bytes in 64KB SRAM spool)
 ```
 
 ### Flow Control Guideline (Long Clipboards)

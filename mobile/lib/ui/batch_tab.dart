@@ -28,7 +28,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   List<BatchFileItem> _files = [];
   BatchPlan? _plan;
   BatchShell _shell = BatchShell.windowsPowerShell;
-  BatchSpeedProfile _speed = BatchSpeedProfile.turbo;
+  BatchSpeedProfile _speed = BatchSpeedProfile.ultraFast;
   int _chunkSizeChars = BatchTransferBuilder.defaultChunkBase64Chars;
 
   bool _runningBatch = false;
@@ -149,16 +149,70 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   }
 
   Duration _estimateScriptDuration(String script) {
+    if (_ctrl.supportsAsciiBurst || !_ctrl.isConnected) {
+      return BatchTransferBuilder.estimateBurstDuration(script, _speed);
+    }
     final res = HangulHidEncoder.encodeText(
       script,
       initialIme: ImeMode.english,
       imeSwitchKey: _ctrl.imeSwitchKey,
-      pressMs: _speed.pressMs,
-      gapMs: _speed.gapMs,
+      pressMs: _speed.pressMs.clamp(5, 200),
+      gapMs: _speed.gapMs.clamp(5, 500),
       imeGapMs: _ctrl.imeGapMs,
       enterGapMs: _speed.enterGapMs,
     );
     return res.estimatedDuration;
+  }
+
+  /// Autonomous 64KB Spool Mode: pushes entire script into ESP32-S3 RAM in seconds,
+  /// allowing the user to lock/turn off the phone screen while the dongle finishes solo!
+  Future<void> _runAutonomousSpool() async {
+    final plan = _plan;
+    if (plan == null || !_ctrl.isConnected || _runningBatch) return;
+
+    setState(() {
+      _runningBatch = true;
+      _batchError = null;
+      _initSent = false;
+      _finalized = false;
+      for (final c in plan.chunks) {
+        c.state = BatchChunkState.sending;
+      }
+      _batchStatus = '동글 64KB 버퍼로 전체 작업 고속 적재 중...';
+    });
+
+    try {
+      final ok = await _ctrl.sendAsciiScript(
+        plan.fullScript,
+        pressMs: _speed.pressMs,
+        gapMs: _speed.gapMs,
+        enterGapMs: _speed.enterGapMs,
+        ensureEnglish: true,
+        waitUntilIdle: false, // Return immediately once spooled to dongle RAM!
+      );
+
+      if (!ok) {
+        setState(() {
+          for (final c in plan.chunks) {
+            c.state = BatchChunkState.failed;
+          }
+          _batchError = '동글 스풀 적재 중 중단되었습니다.';
+        });
+        return;
+      }
+
+      setState(() {
+        _initSent = true;
+        _finalized = true;
+        for (final c in plan.chunks) {
+          c.state = BatchChunkState.done;
+        }
+        _batchStatus =
+            '동글 64KB 스풀 적재 완료! 이제 폰 화면을 꺼도 동글이 끝까지 단독 타이핑합니다. (완료 시 PC에 "OK_EXTRACTED: ${plan.outputDir}" 출력)';
+      });
+    } finally {
+      if (mounted) setState(() => _runningBatch = false);
+    }
   }
 
   Duration _estimateTotalPlanDuration(BatchPlan plan) {
@@ -595,14 +649,14 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               ),
             ),
             const SizedBox(height: 10),
-            const Text('전송 속도 (순수 ASCII Base64)', style: TextStyle(fontSize: 13)),
+            const Text('전송 속도 (v0.3.0 초고속 ASCII 버스트)', style: TextStyle(fontSize: 13)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
               runSpacing: 6,
               children: BatchSpeedProfile.presets.map((p) {
                 return ChoiceChip(
-                  label: Text('${p.name} (${p.pressMs}/${p.gapMs}ms)'),
+                  label: Text('${p.name} (${p.subtitle})'),
                   selected: _speed == p,
                   onSelected: _runningBatch
                       ? null
@@ -616,9 +670,9 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
             Wrap(
               spacing: 8,
               children: [
-                (label: '작게 (1.5KB)', size: 1520),
-                (label: '보통 (3KB)', size: 3040),
-                (label: '크게 (6KB)', size: 6080),
+                (label: '보통 (4.5KB)', size: 4560),
+                (label: '크게 (9KB)', size: 9120),
+                (label: '초대형 (15KB)', size: 15200),
               ].map((opt) {
                 return ChoiceChip(
                   label: Text(opt.label),
@@ -640,7 +694,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                 Expanded(
                   child: Text(
                     '원본 ${BatchTransferBuilder.formatBytes(plan.originalBytes)} → '
-                    'ZIP ${BatchTransferBuilder.formatBytes(plan.compressedBytes)} ($pct%) · '
+                    'tar.gz ${BatchTransferBuilder.formatBytes(plan.compressedBytes)} ($pct%) · '
                     '청크 ${plan.chunks.length}개 · '
                     '예상 ${HangulHidEncoder.formatDurationKo(totalEta)}',
                     style: TextStyle(
@@ -719,25 +773,40 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                 );
               }).toList(),
             ),
-            if (_runningBatch) ...[
+            if (_runningBatch || _ctrl.status.burstUsed > 0) ...[
               const SizedBox(height: 12),
               LinearProgressIndicator(value: _ctrl.overallTypingProgress),
               const SizedBox(height: 4),
               Text(
-                '남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (현재 청크 대기 ${_ctrl.status.queueUsed}키)',
+                _ctrl.status.burstUsed > 0
+                    ? '동글 단독 타이핑 중... 남은 시간 ${HangulHidEncoder.formatDurationKo(_ctrl.estimatedRemainingDuration)} (스풀 잔여 ${_ctrl.status.burstUsed}자)'
+                    : '남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (대기 ${_ctrl.status.totalPendingKeys}키)',
                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
               ),
             ],
             const SizedBox(height: 12),
+            if (_ctrl.supportsAsciiBurst && plan.fitsInDongleSpool) ...[
+              FilledButton.icon(
+                onPressed: canStart ? _runAutonomousSpool : null,
+                icon: const Icon(Icons.bolt),
+                label: Text(
+                  '동글 64KB 스풀 고속 전송 (폰 화면 꺼도 완주 · ${HangulHidEncoder.formatDurationKo(_estimateTotalPlanDuration(plan))})',
+                ),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
-                  child: FilledButton.icon(
+                  child: FilledButton.tonalIcon(
                     onPressed:
                         canStart ? () => _runBatch(resumeOnly: false) : null,
                     icon: const Icon(Icons.play_arrow),
                     label: Text(
-                      '전체 전송 (${HangulHidEncoder.formatDurationKo(_estimateTotalPlanDuration(plan))})',
+                      '청크 순차 전송 (${HangulHidEncoder.formatDurationKo(_estimateTotalPlanDuration(plan))})',
                     ),
                   ),
                 ),

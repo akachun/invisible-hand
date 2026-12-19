@@ -65,6 +65,17 @@ private:
     BleService* owner_;
 };
 
+class AsciiBurstCallbacks : public NimBLECharacteristicCallbacks {
+public:
+    explicit AsciiBurstCallbacks(BleService* owner) : owner_(owner) {}
+    void onWrite(NimBLECharacteristic* pChar) override {
+        std::string val = pChar->getValue();
+        owner_->handleAsciiBurstWrite(reinterpret_cast<const uint8_t*>(val.data()), val.size());
+    }
+private:
+    BleService* owner_;
+};
+
 class ControlCallbacks : public NimBLECharacteristicCallbacks {
 public:
     explicit ControlCallbacks(BleService* owner) : owner_(owner) {}
@@ -111,6 +122,9 @@ void BleService::begin(HidKeyboard* keyboard, TypingEngine* engine) {
 
     NimBLECharacteristic* textTxChar = service->createCharacteristic(UUID_CHAR_TEXT_TX, SEC_WRITE);
     textTxChar->setCallbacks(new TextTxCallbacks(this));
+
+    NimBLECharacteristic* asciiBurstChar = service->createCharacteristic(UUID_CHAR_ASCII_BURST, SEC_WRITE_NR);
+    asciiBurstChar->setCallbacks(new AsciiBurstCallbacks(this));
 
     NimBLECharacteristic* ctrlChar = service->createCharacteristic(UUID_CHAR_CONTROL, SEC_WRITE);
     ctrlChar->setCallbacks(new ControlCallbacks(this));
@@ -294,6 +308,16 @@ void BleService::handleTextTxWrite(const uint8_t* data, size_t len) {
             static_cast<unsigned>(queued));
 }
 
+void BleService::handleAsciiBurstWrite(const uint8_t* data, size_t len) {
+    if (!authenticated_ || !engine_ || !data || len == 0) return;
+    size_t queued = engine_->enqueueAsciiBurst(data, len);
+    if (queued < len) {
+        IH_LOGF("WARN: ASCII_BURST spool overflow (%u/%u written)",
+                static_cast<unsigned>(queued),
+                static_cast<unsigned>(len));
+    }
+}
+
 void BleService::handleControlWrite(const uint8_t* data, size_t len) {
     if (!authenticated_ || !data || len == 0) return;
 
@@ -309,6 +333,12 @@ void BleService::handleControlWrite(const uint8_t* data, size_t len) {
                 uint16_t pressMs = readU16LE(&data[1]);
                 uint16_t gapMs   = readU16LE(&data[3]);
                 engine_->setDefaultDelays(pressMs, gapMs);
+            }
+            break;
+
+        case CTRL_SET_BURST_TIMING:
+            if (len >= 4 && engine_) {
+                engine_->setBurstTimings(data[1], data[2], data[3]);
             }
             break;
 
@@ -348,6 +378,8 @@ StatusPacket BleService::buildStatusPacket() const {
     pkt.reserved   = 0;
     pkt.queue_used = engine_ ? engine_->getQueueUsed() : 0;
     pkt.queue_free = engine_ ? engine_->getQueueFree() : 0;
+    pkt.burst_used = engine_ ? engine_->getBurstUsed() : 0;
+    pkt.burst_free = engine_ ? engine_->getBurstFree() : 0;
     return pkt;
 }
 

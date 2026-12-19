@@ -52,8 +52,11 @@ class DongleController extends ChangeNotifier {
   BluetoothDevice? get device => _device;
 
   BluetoothCharacteristic? _hidCmdChar;
+  BluetoothCharacteristic? _asciiBurstChar;
   BluetoothCharacteristic? _controlChar;
   BluetoothCharacteristic? _statusChar;
+
+  bool get supportsAsciiBurst => _asciiBurstChar != null;
 
   DongleStatus _status = DongleStatus.empty();
   DongleStatus get status => _status;
@@ -97,22 +100,23 @@ class DongleController extends ChangeNotifier {
     );
   }
 
-  /// Live estimated remaining time combining unsent app ops + dongle's queued ops.
+  /// Live estimated remaining time combining unsent app ops + dongle's queued/burst ops.
   Duration get estimatedRemainingDuration {
     final unsentOps =
         _isSending ? (_totalJobOps - _sentJobOps).clamp(0, _totalJobOps) : 0;
-    final donglePendingOps = _status.queueUsed;
+    final donglePendingOps = _status.totalPendingKeys;
     final remainingOps = unsentOps + donglePendingOps;
     if (remainingOps <= 0) return Duration.zero;
     return Duration(milliseconds: (remainingOps * _avgMsPerOp).round());
   }
 
-  /// Overall progress (0.0..1.0) reflecting both BLE streaming and dongle typing queue.
+  /// Overall progress (0.0..1.0) reflecting BLE streaming, HID queue, and 64KB ASCII spool.
   double get overallTypingProgress {
     if (_totalJobOps <= 0) return _sendProgress;
     final unsentOps =
         _isSending ? (_totalJobOps - _sentJobOps).clamp(0, _totalJobOps) : 0;
-    final remaining = (unsentOps + _status.queueUsed).clamp(0, _totalJobOps);
+    final remaining =
+        (unsentOps + _status.totalPendingKeys).clamp(0, _totalJobOps);
     return ((_totalJobOps - remaining) / _totalJobOps).clamp(0.0, 1.0);
   }
 
@@ -565,12 +569,14 @@ class DongleController extends ChangeNotifier {
       }
 
       _hidCmdChar = null;
+      _asciiBurstChar = null;
       _controlChar = null;
       _statusChar = null;
 
       for (final c in ihService.characteristics) {
         final u = c.uuid.str.toLowerCase();
         if (u == IhProtocol.charHidCmdUuid) _hidCmdChar = c;
+        if (u == IhProtocol.charAsciiBurstUuid) _asciiBurstChar = c;
         if (u == IhProtocol.charControlUuid) _controlChar = c;
         if (u == IhProtocol.charStatusUuid) _statusChar = c;
       }
@@ -655,6 +661,7 @@ class DongleController extends ChangeNotifier {
     _mtuSub = null;
 
     _hidCmdChar = null;
+    _asciiBurstChar = null;
     _controlChar = null;
     _statusChar = null;
     _device = null;
@@ -744,14 +751,14 @@ class DongleController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Waits until the ESP32-S3 dongle drains its typing queue (or abort/disconnect).
+  /// Waits until the ESP32-S3 dongle drains BOTH its HID queue AND 64KB ASCII burst spool.
   Future<bool> waitForDongleIdle({
-    Duration timeout = const Duration(minutes: 10),
+    Duration timeout = const Duration(minutes: 15),
   }) async {
     final deadline = DateTime.now().add(timeout);
     var ticks = 0;
     while (!_abortFlag && isConnected && DateTime.now().isBefore(deadline)) {
-      if (!_status.queueBusy && _status.queueUsed == 0) {
+      if (!_status.queueBusy && _status.totalPendingKeys == 0) {
         return true;
       }
       if (ticks % 4 == 0 && _controlChar != null) {
@@ -768,9 +775,9 @@ class DongleController extends ChangeNotifier {
     return !_abortFlag && isConnected;
   }
 
-  /// Streams a pure ASCII script (e.g. Base64 batch terminal command) using custom
-  /// speed timings without overwriting the user's normal clipboard delay settings.
-  /// Returns `true` if all chunks finished typing cleanly on the dongle.
+  /// Streams a pure ASCII script (e.g. Base64 batch terminal command).
+  /// Uses the v0.3.0 ultra-fast 64KB `ASCII_BURST` spool (zero Shift stagger, 1-2ms USB pace)
+  /// when supported by the dongle, or falls back cleanly to `HID_CMD` on older firmware.
   Future<bool> sendAsciiScript(
     String script, {
     required int pressMs,
@@ -794,10 +801,96 @@ class DongleController extends ChangeNotifier {
 
     await _setWakelock(true);
     try {
-      // Temporarily apply batch speed profile on the dongle
+      if (_asciiBurstChar != null) {
+        // ---- v0.3.0 ULTRA-FAST ASCII_BURST PATH (64KB Autonomous Spool) ----
+        if (_controlChar != null) {
+          await _controlChar!.write(
+            IhProtocol.buildSetBurstTimingControl(pressMs, gapMs, enterGapMs),
+            withoutResponse: false,
+          );
+        }
+
+        // Send tiny preamble on HID_CMD (priority 1 on dongle) to ensure CapsLock OFF & English IME
+        if (ensureEnglish) {
+          final preambleOps = <EncodedHidOp>[];
+          if (_ensureCapsOff) {
+            preambleOps.add(EncodedHidOp.ensureCaps(false));
+          }
+          if (_initialIme == ImeMode.korean) {
+            preambleOps.add(
+              EncodedHidOp.tapKeyEx(
+                _imeSwitchKey.modifier,
+                _imeSwitchKey.usageId,
+                pressMs: 20,
+                gapMs: _imeGapMs,
+              ),
+            );
+          }
+          if (preambleOps.isNotEmpty) {
+            final packed = HangulHidEncoder.packIntoChunks(preambleOps);
+            for (final c in packed) {
+              await _hidCmdChar!.write(c.payload, withoutResponse: false);
+            }
+          }
+        }
+
+        final rawBytes = utf8.encode(script.replaceAll('\r', ''));
+        final totalBytes = rawBytes.length;
+        _totalJobOps = totalBytes;
+        _sentJobOps = 0;
+        _avgMsPerOp = (2.0 + pressMs + gapMs);
+        notifyListeners();
+
+        final maxChunk = (_negotiatedMtu - 3).clamp(20, 220);
+        var offset = 0;
+
+        while (offset < totalBytes) {
+          if (_abortFlag || !isConnected) return false;
+
+          final end =
+              (offset + maxChunk > totalBytes) ? totalBytes : offset + maxChunk;
+          final slice = rawBytes.sublist(offset, end);
+
+          // Flow control against dongle's 64KB ASCII spool buffer
+          var waitTicks = 0;
+          while (!_abortFlag &&
+              isConnected &&
+              _status.burstFree < slice.length + 1024) {
+            if (waitTicks % 4 == 0 && _controlChar != null) {
+              try {
+                await _controlChar!.write(
+                  IhProtocol.buildPingStatusControl(),
+                  withoutResponse: false,
+                );
+              } catch (_) {}
+            }
+            await Future.delayed(const Duration(milliseconds: 100));
+            waitTicks++;
+          }
+          if (_abortFlag || !isConnected) return false;
+
+          await _asciiBurstChar!.write(slice, withoutResponse: false);
+          offset = end;
+          _sentJobOps = offset;
+          _sendProgress = (offset / totalBytes).clamp(0.0, 1.0);
+          notifyListeners();
+        }
+
+        if (waitUntilIdle && !_abortFlag && isConnected) {
+          await Future.delayed(const Duration(milliseconds: 120));
+          final idleOk = await waitForDongleIdle();
+          if (!idleOk) return false;
+        }
+        return !_abortFlag && isConnected;
+      }
+
+      // ---- LEGACY FALLBACK PATH (v0.1.x / v0.2.x firmware without ASCII_BURST) ----
       if (_controlChar != null) {
         await _controlChar!.write(
-          IhProtocol.buildSetDelayControl(pressMs, gapMs),
+          IhProtocol.buildSetDelayControl(
+            pressMs.clamp(5, 200),
+            gapMs.clamp(5, 500),
+          ),
           withoutResponse: false,
         );
       }
@@ -806,8 +899,8 @@ class DongleController extends ChangeNotifier {
         script,
         initialIme: ensureEnglish ? _initialIme : ImeMode.english,
         imeSwitchKey: _imeSwitchKey,
-        pressMs: pressMs,
-        gapMs: gapMs,
+        pressMs: pressMs.clamp(5, 200),
+        gapMs: gapMs.clamp(5, 500),
         imeGapMs: _imeGapMs,
         enterGapMs: enterGapMs,
         ensureCapsOff: _ensureCapsOff,
@@ -862,7 +955,6 @@ class DongleController extends ChangeNotifier {
       }
 
       if (waitUntilIdle && !_abortFlag && isConnected) {
-        // Give dongle a tiny head-start to report queueBusy before polling idle
         await Future.delayed(const Duration(milliseconds: 120));
         final idleOk = await waitForDongleIdle();
         if (!idleOk) return false;
@@ -874,7 +966,6 @@ class DongleController extends ChangeNotifier {
       return false;
     } finally {
       _isSending = false;
-      // Restore user's normal clipboard typing delays on the dongle
       await _syncDefaultDelaysToDongle();
       await _setWakelock(false);
       notifyListeners();

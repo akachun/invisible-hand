@@ -3,16 +3,30 @@
 #include "config.h"
 
 #include <Arduino.h>
+#include <stdlib.h>
 
 namespace ih {
 
 static constexpr uint32_t NOTIFY_ABORT_BIT = 0x01;
+static constexpr uint32_t NOTIFY_WORK_BIT  = 0x02;
 
 void TypingEngine::begin(HidKeyboard* keyboard, StatusCallback onStatusChanged) {
     keyboard_ = keyboard;
     onStatusChanged_ = onStatusChanged;
-    defaultPressMs_ = IH_DEFAULT_PRESS_MS;
-    defaultGapMs_   = IH_DEFAULT_GAP_MS;
+    defaultPressMs_  = IH_DEFAULT_PRESS_MS;
+    defaultGapMs_    = IH_DEFAULT_GAP_MS;
+    burstPressMs_    = IH_DEFAULT_BURST_PRESS_MS;
+    burstGapMs_      = IH_DEFAULT_BURST_GAP_MS;
+    burstEnterGapMs_ = IH_DEFAULT_BURST_ENTER_GAP_MS;
+
+    burstBuf_ = static_cast<uint8_t*>(malloc(IH_BURST_BUFFER_SIZE));
+    if (burstBuf_) {
+        burstCap_ = IH_BURST_BUFFER_SIZE;
+        IH_LOGF("Allocated %u-byte ASCII burst spool buffer", static_cast<unsigned>(burstCap_));
+    } else {
+        burstCap_ = 0;
+        IH_LOGF("WARN: Failed to allocate ASCII burst spool buffer");
+    }
 
     queue_ = xQueueCreate(IH_QUEUE_CAPACITY, sizeof(HidAction));
     xTaskCreatePinnedToCore(
@@ -29,8 +43,13 @@ void TypingEngine::begin(HidKeyboard* keyboard, StatusCallback onStatusChanged) 
 bool TypingEngine::enqueue(const HidAction& action) {
     if (!queue_) return false;
     bool ok = (xQueueSend(queue_, &action, 0) == pdTRUE);
-    if (ok && onStatusChanged_) {
-        onStatusChanged_();
+    if (ok) {
+        if (taskHandle_) {
+            xTaskNotify(taskHandle_, NOTIFY_WORK_BIT, eSetBits);
+        }
+        if (onStatusChanged_) {
+            onStatusChanged_();
+        }
     }
     return ok;
 }
@@ -62,8 +81,53 @@ size_t TypingEngine::enqueueAsciiText(const uint8_t* data, size_t len) {
     return queued;
 }
 
+size_t TypingEngine::enqueueAsciiBurst(const uint8_t* data, size_t len) {
+    if (!burstBuf_ || burstCap_ == 0 || !data || len == 0) return 0;
+
+    size_t written = 0;
+    portENTER_CRITICAL(&burstMux_);
+    for (size_t i = 0; i < len; ++i) {
+        if (burstCount_ >= burstCap_) break;
+        burstBuf_[burstHead_] = data[i];
+        burstHead_ = (burstHead_ + 1) % burstCap_;
+        ++burstCount_;
+        ++written;
+    }
+    portEXIT_CRITICAL(&burstMux_);
+
+    if (written > 0) {
+        if (taskHandle_) {
+            xTaskNotify(taskHandle_, NOTIFY_WORK_BIT, eSetBits);
+        }
+        if (onStatusChanged_) {
+            onStatusChanged_();
+        }
+    }
+    return written;
+}
+
+bool TypingEngine::popBurstByte(uint8_t* out) {
+    bool ok = false;
+    portENTER_CRITICAL(&burstMux_);
+    if (burstCount_ > 0) {
+        *out = burstBuf_[burstTail_];
+        burstTail_ = (burstTail_ + 1) % burstCap_;
+        --burstCount_;
+        ok = true;
+    }
+    portEXIT_CRITICAL(&burstMux_);
+    return ok;
+}
+
 void TypingEngine::abort() {
     abortRequested_ = true;
+
+    portENTER_CRITICAL(&burstMux_);
+    burstHead_  = 0;
+    burstTail_  = 0;
+    burstCount_ = 0;
+    portEXIT_CRITICAL(&burstMux_);
+
     if (queue_) {
         xQueueReset(queue_);
         HidAction rel = {};
@@ -71,9 +135,9 @@ void TypingEngine::abort() {
         xQueueSendToFront(queue_, &rel, 0);
     }
     if (taskHandle_) {
-        xTaskNotify(taskHandle_, NOTIFY_ABORT_BIT, eSetBits);
+        xTaskNotify(taskHandle_, NOTIFY_ABORT_BIT | NOTIFY_WORK_BIT, eSetBits);
     }
-    IH_LOGF("Typing ABORTED, queue cleared");
+    IH_LOGF("Typing ABORTED, queue & burst spool cleared");
     if (onStatusChanged_) {
         onStatusChanged_();
     }
@@ -89,6 +153,17 @@ void TypingEngine::setDefaultDelays(uint16_t pressMs, uint16_t gapMs) {
     IH_LOGF("Default delays updated: press=%ums, gap=%ums", pressMs, gapMs);
 }
 
+void TypingEngine::setBurstTimings(uint8_t pressMs, uint8_t gapMs, uint8_t enterGapMs) {
+    if (pressMs > 50) pressMs = 50;
+    if (gapMs > 50) gapMs = 50;
+    if (enterGapMs < 5) enterGapMs = 5;
+    burstPressMs_    = pressMs;
+    burstGapMs_      = gapMs;
+    burstEnterGapMs_ = enterGapMs;
+    IH_LOGF("Burst timings updated: press=%ums, gap=%ums, enter=%ums",
+            pressMs, gapMs, enterGapMs);
+}
+
 uint16_t TypingEngine::getQueueUsed() const {
     if (!queue_) return 0;
     return static_cast<uint16_t>(uxQueueMessagesWaiting(queue_));
@@ -99,8 +174,22 @@ uint16_t TypingEngine::getQueueFree() const {
     return static_cast<uint16_t>(uxQueueSpacesAvailable(queue_));
 }
 
+uint16_t TypingEngine::getBurstUsed() const {
+    portENTER_CRITICAL(&burstMux_);
+    size_t used = burstCount_;
+    portEXIT_CRITICAL(&burstMux_);
+    return (used > 65535) ? 65535 : static_cast<uint16_t>(used);
+}
+
+uint16_t TypingEngine::getBurstFree() const {
+    portENTER_CRITICAL(&burstMux_);
+    size_t freeBytes = (burstCap_ >= burstCount_) ? (burstCap_ - burstCount_) : 0;
+    portEXIT_CRITICAL(&burstMux_);
+    return (freeBytes > 65535) ? 65535 : static_cast<uint16_t>(freeBytes);
+}
+
 bool TypingEngine::isBusy() const {
-    return busy_ || getQueueUsed() > 0;
+    return busy_ || getQueueUsed() > 0 || getBurstUsed() > 0;
 }
 
 void TypingEngine::workerTaskEntry(void* arg) {
@@ -109,14 +198,19 @@ void TypingEngine::workerTaskEntry(void* arg) {
 
 void TypingEngine::workerLoop() {
     HidAction action = {};
+    uint8_t burstCh = 0;
     uint16_t opsSinceNotify = 0;
+    uint16_t burstSinceNotify = 0;
 
     while (true) {
-        if (xQueueReceive(queue_, &action, portMAX_DELAY) == pdTRUE) {
+        // Priority 1: Drain structured HID actions first (e.g. ENSURE_CAPS, IME switch)
+        if (xQueueReceive(queue_, &action, 0) == pdTRUE) {
             if (abortRequested_) {
                 abortRequested_ = false;
                 xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
                 keyboard_->releaseAll();
+                busy_ = false;
+                if (onStatusChanged_) onStatusChanged_();
                 continue;
             }
 
@@ -134,8 +228,7 @@ void TypingEngine::workerLoop() {
             }
 
             ++opsSinceNotify;
-            if (uxQueueMessagesWaiting(queue_) == 0) {
-                // Redundant safety releaseAll when queue drains to guarantee zero stuck keys
+            if (uxQueueMessagesWaiting(queue_) == 0 && getBurstUsed() == 0) {
                 keyboard_->releaseAll();
                 busy_ = false;
                 opsSinceNotify = 0;
@@ -144,6 +237,58 @@ void TypingEngine::workerLoop() {
                 opsSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();
             }
+            continue;
+        }
+
+        // Priority 2: Drain ultra-fast 64KB ASCII burst spool autonomously
+        if (popBurstByte(&burstCh)) {
+            if (abortRequested_) {
+                abortRequested_ = false;
+                xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
+                keyboard_->releaseAll();
+                busy_ = false;
+                burstSinceNotify = 0;
+                if (onStatusChanged_) onStatusChanged_();
+                continue;
+            }
+
+            busy_ = true;
+            executeBurstByte(burstCh);
+
+            if (abortRequested_) {
+                abortRequested_ = false;
+                xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
+                keyboard_->releaseAll();
+                busy_ = false;
+                burstSinceNotify = 0;
+                if (onStatusChanged_) onStatusChanged_();
+                continue;
+            }
+
+            ++burstSinceNotify;
+            if (uxQueueMessagesWaiting(queue_) == 0 && getBurstUsed() == 0) {
+                keyboard_->releaseAll();
+                busy_ = false;
+                burstSinceNotify = 0;
+                if (onStatusChanged_) onStatusChanged_();
+            } else if (burstSinceNotify >= 128) {
+                burstSinceNotify = 0;
+                if (onStatusChanged_) onStatusChanged_();
+            }
+            continue;
+        }
+
+        // Nothing pending: sleep cleanly until work or abort arrives
+        if (busy_) {
+            keyboard_->releaseAll();
+            busy_ = false;
+            if (onStatusChanged_) onStatusChanged_();
+        }
+        uint32_t notified = 0;
+        xTaskNotifyWait(0, NOTIFY_ABORT_BIT | NOTIFY_WORK_BIT, &notified, pdMS_TO_TICKS(100));
+        if (notified & NOTIFY_ABORT_BIT) {
+            abortRequested_ = false;
+            keyboard_->releaseAll();
         }
     }
 }
@@ -161,6 +306,29 @@ bool TypingEngine::interruptibleDelay(uint32_t ms) {
         return false;
     }
     return !abortRequested_;
+}
+
+void TypingEngine::executeBurstByte(uint8_t ch) {
+    if (!keyboard_) return;
+    AsciiKey key = asciiToHid(ch);
+    if (key.usage == 0 && key.mod == 0) {
+        return;
+    }
+
+    // Pure ASCII turbo mode: send (modifier, usage) atomically in ONE USB HID report
+    // without 13ms Shift stagger. USB HID 1ms poll ACK already guarantees report delivery.
+    keyboard_->sendRaw(key.mod, key.usage);
+    if (burstPressMs_ > 0 && !interruptibleDelay(burstPressMs_)) {
+        keyboard_->releaseAll();
+        return;
+    }
+
+    keyboard_->releaseAll();
+
+    uint8_t gap = (ch == '\n') ? burstEnterGapMs_ : burstGapMs_;
+    if (gap > 0) {
+        interruptibleDelay(gap);
+    }
 }
 
 void TypingEngine::executeAction(const HidAction& action) {

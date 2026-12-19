@@ -67,6 +67,23 @@
 #define IH_QUEUE_CAPACITY 1024
 #endif
 
+// 64KB internal SRAM ring buffer for autonomous ultra-fast pure-ASCII batch spooling
+#ifndef IH_BURST_BUFFER_SIZE
+#define IH_BURST_BUFFER_SIZE 65536
+#endif
+
+#ifndef IH_DEFAULT_BURST_PRESS_MS
+#define IH_DEFAULT_BURST_PRESS_MS 2
+#endif
+
+#ifndef IH_DEFAULT_BURST_GAP_MS
+#define IH_DEFAULT_BURST_GAP_MS 2
+#endif
+
+#ifndef IH_DEFAULT_BURST_ENTER_GAP_MS
+#define IH_DEFAULT_BURST_ENTER_GAP_MS 35
+#endif
+
 #ifndef IH_DEFAULT_PRESS_MS
 #define IH_DEFAULT_PRESS_MS 12
 #endif

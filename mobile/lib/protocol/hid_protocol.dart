@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 /// BLE GATT UUIDs matching firmware/include/protocol.h
 class IhProtocol {
-  static const int version = 0x01;
+  static const int version = 0x02;
 
   static const String deviceName = 'InvisibleHand';
   static const String serviceUuid = '7a5c0001-4b3e-4f1a-9c2d-8e7b6a5d4c3b';
@@ -10,6 +10,8 @@ class IhProtocol {
   static const String charTextTxUuid = '7a5c0003-4b3e-4f1a-9c2d-8e7b6a5d4c3b';
   static const String charControlUuid = '7a5c0004-4b3e-4f1a-9c2d-8e7b6a5d4c3b';
   static const String charStatusUuid = '7a5c0005-4b3e-4f1a-9c2d-8e7b6a5d4c3b';
+  static const String charAsciiBurstUuid =
+      '7a5c0006-4b3e-4f1a-9c2d-8e7b6a5d4c3b';
 
   // HID_CMD opcodes
   static const int opTapKey = 0x01;
@@ -24,6 +26,7 @@ class IhProtocol {
   static const int ctrlSetDelay = 0x02;
   static const int ctrlReleaseAll = 0x03;
   static const int ctrlPingStatus = 0x04;
+  static const int ctrlSetBurstTiming = 0x05;
   static const int ctrlReboot = 0xFE;
   static const int ctrlEnterBootloader = 0xFF;
 
@@ -61,6 +64,19 @@ class IhProtocol {
       (p >> 8) & 0xFF,
       g & 0xFF,
       (g >> 8) & 0xFF,
+    ]);
+  }
+
+  static Uint8List buildSetBurstTimingControl(
+    int pressMs,
+    int gapMs,
+    int enterGapMs,
+  ) {
+    return Uint8List.fromList([
+      ctrlSetBurstTiming,
+      pressMs.clamp(0, 50),
+      gapMs.clamp(0, 50),
+      enterGapMs.clamp(5, 250),
     ]);
   }
 
@@ -140,7 +156,7 @@ class TypingProfile {
   static const List<TypingProfile> presets = [fast, normal, safe];
 }
 
-/// Decoded 8-byte STATUS payload from the ESP32-S3 dongle.
+/// Decoded 8-byte (v1) or 12-byte (v2) STATUS payload from the ESP32-S3 dongle.
 class DongleStatus {
   const DongleStatus({
     required this.version,
@@ -152,6 +168,8 @@ class DongleStatus {
     required this.scrollLock,
     required this.queueUsed,
     required this.queueFree,
+    this.burstUsed = 0,
+    this.burstFree = 65535,
   });
 
   factory DongleStatus.empty() => const DongleStatus(
@@ -164,6 +182,8 @@ class DongleStatus {
         scrollLock: false,
         queueUsed: 0,
         queueFree: 1024,
+        burstUsed: 0,
+        burstFree: 65535,
       );
 
   factory DongleStatus.fromBytes(List<int> bytes) {
@@ -172,6 +192,10 @@ class DongleStatus {
     final leds = bytes[2];
     final used = bytes[4] | (bytes[5] << 8);
     final free = bytes[6] | (bytes[7] << 8);
+    final burstUsed =
+        bytes.length >= 12 ? (bytes[8] | (bytes[9] << 8)) : 0;
+    final burstFree =
+        bytes.length >= 12 ? (bytes[10] | (bytes[11] << 8)) : 0;
     return DongleStatus(
       version: bytes[0],
       usbMounted: (flags & 0x01) != 0,
@@ -182,6 +206,8 @@ class DongleStatus {
       scrollLock: (leds & 0x04) != 0,
       queueUsed: used,
       queueFree: free,
+      burstUsed: burstUsed,
+      burstFree: burstFree,
     );
   }
 
@@ -194,4 +220,8 @@ class DongleStatus {
   final bool scrollLock;
   final int queueUsed;
   final int queueFree;
+  final int burstUsed;
+  final int burstFree;
+
+  int get totalPendingKeys => queueUsed + burstUsed;
 }
