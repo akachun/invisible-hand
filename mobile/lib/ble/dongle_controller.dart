@@ -568,14 +568,22 @@ class DongleController extends ChangeNotifier {
       for (final chunk in chunks) {
         if (_abortFlag || !isConnected) break;
 
-        // Flow control: wait if dongle's 512-op ring buffer is getting full
-        var waitCycles = 0;
+        // Strict flow control for arbitrarily large documents (e.g. long Markdown files):
+        // Never overflow the dongle's ring buffer; actively ping STATUS every 500ms while waiting.
+        var waitTicks = 0;
         while (!_abortFlag &&
             isConnected &&
-            _status.queueFree < chunk.opCount + 32 &&
-            waitCycles < 60) {
+            _status.queueFree < chunk.opCount + 64) {
+          if (waitTicks % 5 == 0 && _controlChar != null) {
+            try {
+              await _controlChar!.write(
+                IhProtocol.buildPingStatusControl(),
+                withoutResponse: false,
+              );
+            } catch (_) {}
+          }
           await Future.delayed(const Duration(milliseconds: 100));
-          waitCycles++;
+          waitTicks++;
         }
         if (_abortFlag || !isConnected) break;
 
@@ -584,8 +592,8 @@ class DongleController extends ChangeNotifier {
         _sendProgress = (sentOps / totalOps).clamp(0.0, 1.0);
         notifyListeners();
 
-        // Small pacing between BLE writes for long texts
-        await Future.delayed(const Duration(milliseconds: 25));
+        // Gentle pacing between BLE writes so USB HID task stays completely unstressed
+        await Future.delayed(const Duration(milliseconds: 35));
       }
 
       if (!_abortFlag) {

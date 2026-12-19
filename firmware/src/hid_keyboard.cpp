@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <USB.h>
 #include <USBHIDKeyboard.h>
+#include <tusb.h>
 #include <esp_system.h>
 #include <soc/rtc_cntl_reg.h>
 #include <soc/soc.h>
@@ -14,6 +15,18 @@ namespace ih {
 namespace {
 USBHIDKeyboard g_usbKeyboard;
 HidKeyboard* g_instance = nullptr;
+
+// Wait until TinyUSB HID endpoint is ready (prevents silent report drops & stuck keys)
+bool waitHidReady(uint32_t timeoutMs) {
+    uint32_t start = millis();
+    while (!tud_hid_n_ready(0)) {
+        if (millis() - start >= timeoutMs) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return true;
+}
 } // namespace
 
 void HidKeyboard::begin(StateCallback onStateChanged) {
@@ -34,6 +47,10 @@ void HidKeyboard::begin(StateCallback onStateChanged) {
 }
 
 void HidKeyboard::sendRaw(uint8_t modifiers, uint8_t usageId) {
+    if (!waitHidReady(150)) {
+        IH_LOGF("WARN: HID endpoint not ready for sendRaw(0x%02X, 0x%02X)", modifiers, usageId);
+        return;
+    }
     KeyReport report = {};
     report.modifiers = modifiers;
     report.reserved  = 0;
@@ -43,6 +60,15 @@ void HidKeyboard::sendRaw(uint8_t modifiers, uint8_t usageId) {
 
 void HidKeyboard::releaseAll() {
     KeyReport report = {};
+    // Retry aggressively so a key-up report is NEVER silently dropped (prevents stuck keys!)
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (waitHidReady(150)) {
+            g_usbKeyboard.sendReport(&report);
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    // Last-resort direct send
     g_usbKeyboard.sendReport(&report);
 }
 

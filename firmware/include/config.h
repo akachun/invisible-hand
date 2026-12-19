@@ -64,7 +64,7 @@
 // Typing Engine Defaults
 // ---------------------------------------------------------------------------
 #ifndef IH_QUEUE_CAPACITY
-#define IH_QUEUE_CAPACITY 512
+#define IH_QUEUE_CAPACITY 1024
 #endif
 
 #ifndef IH_DEFAULT_PRESS_MS
@@ -98,7 +98,13 @@
 #include <Arduino.h>
 #include <USBCDC.h>
 extern USBCDC IHSerial;
-#define IH_LOGF(fmt, ...) IHSerial.printf("[IH] " fmt "\n", ##__VA_ARGS__)
+// Only write CDC logs when a host terminal is actively attached (prevents TinyUSB stall on Windows)
+#define IH_LOGF(fmt, ...)                                   \
+    do {                                                    \
+        if (IHSerial && IHSerial.availableForWrite() > 0) { \
+            IHSerial.printf("[IH] " fmt "\n", ##__VA_ARGS__); \
+        }                                                   \
+    } while (0)
 #else
 #define IH_LOGF(fmt, ...) ((void)0)
 #endif

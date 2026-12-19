@@ -100,6 +100,27 @@ void main() {
       expect(res.ops.first.bytes, [IhProtocol.opEnsureCaps, 0]);
     });
 
+    test('switches to English before backtick and backslash after Korean', () {
+      // "터미널의 `agy`" must switch KO->EN BEFORE '`' so Windows doesn't type '₩'
+      final res = HangulHidEncoder.encodeText(
+        '터미널의 `agy`',
+        initialIme: ImeMode.english,
+        imeSwitchKey: ImeSwitchKey.winRightAlt,
+        pressMs: 12,
+        gapMs: 15,
+        imeGapMs: 80,
+        enterGapMs: 40,
+      );
+
+      final backtickIndex = res.ops.indexWhere(
+        (op) => op.bytes[0] == IhProtocol.opTapKey && op.bytes[2] == 0x35,
+      );
+      expect(backtickIndex, greaterThan(1));
+      // The op immediately before backtick must be the IME switch (Right Alt)
+      expect(res.ops[backtickIndex - 1].bytes[0], IhProtocol.opTapKeyEx);
+      expect(res.ops[backtickIndex - 1].bytes[1], IhProtocol.modRightAlt);
+    });
+
     test('normalizes smart quotes and skips unsupported emojis gracefully', () {
       final res = HangulHidEncoder.encodeText(
         '“Hi”😀',

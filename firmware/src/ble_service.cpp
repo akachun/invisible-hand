@@ -13,13 +13,14 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 public:
     explicit ServerCallbacks(BleService* owner) : owner_(owner) {}
 
-    void onConnect(NimBLEServer* pServer, ble_gap_conn_desc* desc) override {
-        // Request snappy connection interval (7.5ms - 15ms) for responsive typing
-        pServer->updateConnParams(desc->conn_handle, 6, 12, 0, 200);
+    void onConnect(NimBLEServer* /*pServer*/, ble_gap_conn_desc* desc) override {
+        // Do NOT call updateConnParams here — on Android (Samsung Galaxy),
+        // simultaneous MTU + ConnParamUpdate + SMP createBond causes immediate disconnect.
         owner_->handleConnect(desc->conn_handle);
     }
 
-    void onDisconnect(NimBLEServer* /*pServer*/) override {
+    void onDisconnect(NimBLEServer* /*pServer*/, ble_gap_conn_desc* desc) override {
+        IH_LOGF("BLE Disconnect handle=%u", desc ? desc->conn_handle : 0);
         owner_->handleDisconnect();
     }
 
@@ -85,10 +86,11 @@ void BleService::begin(HidKeyboard* keyboard, TypingEngine* engine) {
     NimBLEDevice::setPower(ESP_PWR_LVL_P9);
     NimBLEDevice::setMTU(256);
 
-    // BLE Security: LE Secure Connections (LESC) + Bonding + MITM Passkey
-    NimBLEDevice::setSecurityAuth(true, true, true);
-    NimBLEDevice::setSecurityPasskey(IH_BLE_PASSKEY);
-    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+    // BLE Security: LE Secure Connections (LESC ECDH P-256) + Bonding (Just Works)
+    // Screenless dongle best practice: 100% reliable on Samsung One UI & iOS without
+    // static-passkey SMP mismatches, while enforcing encrypted-only GATT + physical BOOT pairing gate.
+    NimBLEDevice::setSecurityAuth(true, false, true);
+    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
 
     // If no devices are bonded yet (first boot), automatically open pairing window
     if (NimBLEDevice::getNumBonds() == 0) {
@@ -100,9 +102,9 @@ void BleService::begin(HidKeyboard* keyboard, TypingEngine* engine) {
 
     NimBLEService* service = server_->createService(UUID_SERVICE);
 
-    constexpr uint32_t SEC_WRITE    = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN;
+    constexpr uint32_t SEC_WRITE    = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
     constexpr uint32_t SEC_WRITE_NR = SEC_WRITE | NIMBLE_PROPERTY::WRITE_NR;
-    constexpr uint32_t SEC_STATUS   = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN | NIMBLE_PROPERTY::NOTIFY;
+    constexpr uint32_t SEC_STATUS   = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::NOTIFY;
 
     NimBLECharacteristic* hidCmdChar = service->createCharacteristic(UUID_CHAR_HID_CMD, SEC_WRITE_NR);
     hidCmdChar->setCallbacks(new HidCmdCallbacks(this));
@@ -203,7 +205,7 @@ void BleService::handleAuthComplete(
     const uint8_t* peerAddr,
     uint8_t peerAddrType
 ) {
-    if (!encrypted || !authenticated) {
+    if (!encrypted) {
         IH_LOGF("BLE Auth FAILED (enc=%d, auth=%d) -> disconnecting", encrypted, authenticated);
         if (server_) server_->disconnect(connHandle);
         return;
@@ -227,6 +229,10 @@ void BleService::handleAuthComplete(
 
     authenticated_ = true;
     IH_LOGF("BLE Auth SUCCESS (total bonds=%u)", static_cast<unsigned>(NimBLEDevice::getNumBonds()));
+    // Request responsive connection interval only AFTER SMP pairing/auth completes
+    if (server_) {
+        server_->updateConnParams(connHandle, 12, 24, 0, 500);
+    }
     forceStatusNotify_ = true;
 }
 

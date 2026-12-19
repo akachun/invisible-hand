@@ -66,12 +66,12 @@ void TypingEngine::abort() {
     abortRequested_ = true;
     if (queue_) {
         xQueueReset(queue_);
+        HidAction rel = {};
+        rel.op = OP_RELEASE_ALL;
+        xQueueSendToFront(queue_, &rel, 0);
     }
     if (taskHandle_) {
         xTaskNotify(taskHandle_, NOTIFY_ABORT_BIT, eSetBits);
-    }
-    if (keyboard_) {
-        keyboard_->releaseAll();
     }
     IH_LOGF("Typing ABORTED, queue cleared");
     if (onStatusChanged_) {
@@ -135,6 +135,8 @@ void TypingEngine::workerLoop() {
 
             ++opsSinceNotify;
             if (uxQueueMessagesWaiting(queue_) == 0) {
+                // Redundant safety releaseAll when queue drains to guarantee zero stuck keys
+                keyboard_->releaseAll();
                 busy_ = false;
                 opsSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();

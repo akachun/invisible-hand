@@ -223,8 +223,14 @@ class HangulHidEncoder {
     };
   }
 
-  static bool _isAsciiLetter(int rune) =>
-      (rune >= 0x41 && rune <= 0x5A) || (rune >= 0x61 && rune <= 0x7A);
+  static bool _requiresEnglishIme(int rune) {
+    // Latin letters + characters that Korean IME on Windows remaps (e.g. ` and \ -> ₩)
+    return (rune >= 0x41 && rune <= 0x5A) ||
+        (rune >= 0x61 && rune <= 0x7A) ||
+        rune == 0x60 || // '`' (backtick -> ₩ in Windows Korean IME)
+        rune == 0x7E || // '~'
+        rune == 0x5C;   // '\' (backslash -> ₩ in Windows Korean IME)
+  }
 
   /// Encodes [text] into an ordered list of [EncodedHidOp]s ready to pack into
   /// BLE writes for `HID_CMD`.
@@ -291,7 +297,7 @@ class HangulHidEncoder {
         for (var i = 0; i < hangulKeys.length; i++) {
           emitAsciiKey(hangulKeys.codeUnitAt(i));
         }
-      } else if (_isAsciiLetter(rune)) {
+      } else if (_requiresEnglishIme(rune)) {
         switchImeTo(ImeMode.english);
         emitAsciiKey(rune);
       } else if (rune <= 0x7F) {

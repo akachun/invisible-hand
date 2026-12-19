@@ -163,7 +163,7 @@ class DongleStatus {
         capsLock: false,
         scrollLock: false,
         queueUsed: 0,
-        queueFree: 512,
+        queueFree: 1024,
       );
 
   factory DongleStatus.fromBytes(List<int> bytes) {
