@@ -15,6 +15,7 @@
 
 - [`docs/protocol.md`](docs/protocol.md) — BLE GATT UUID, 바이너리 HID 프로토콜(v2), Vendor HID 프레임 명세
 - [`firmware/`](firmware/) — ESP32-S3 Super Mini PlatformIO 펌웨어 (`supermini_dev` / `supermini_release`)
+- [`hardware/enclosure/`](hardware/enclosure/) — ESP32-S3 Super Mini 맞춤형 3D 프린팅 케이스 STL, OpenSCAD 도면, 조감도 및 국내 출력 대행 가이드
 - [`mobile/`](mobile/) — Flutter 크로스플랫폼 앱
   - [`mobile/lib/`](mobile/lib/) — 공통 Dart 코드 (한글 인코더, BLE 컨트롤러, 배치 엔진, UI)
   - [`mobile/android/`](mobile/android/) — Android 프로젝트 (Gradle / APK)
