@@ -26,7 +26,7 @@ public:
     void abort();
 
     void setDefaultDelays(uint16_t pressMs, uint16_t gapMs);
-    void setBurstTimings(uint8_t pressMs, uint8_t gapMs, uint8_t enterGapMs);
+    void setBurstTimings(uint8_t pressMs, uint8_t gapMs, uint8_t enterGapMs, uint8_t flags = 0);
 
     uint16_t getDefaultPressMs() const { return defaultPressMs_; }
     uint16_t getDefaultGapMs() const { return defaultGapMs_; }
@@ -65,7 +65,9 @@ private:
     volatile uint8_t burstPressMs_ = 6;
     volatile uint8_t burstGapMs_ = 8;
     volatile uint8_t burstEnterGapMs_ = 50;
+    volatile bool    burstRollover_ = false;
     uint8_t heldBurstMod_ = 0;
+    uint8_t heldBurstUsage_ = 0;
 };
 
 } // namespace ih

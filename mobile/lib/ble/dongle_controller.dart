@@ -796,6 +796,7 @@ class DongleController extends ChangeNotifier {
     required int pressMs,
     required int gapMs,
     required int enterGapMs,
+    bool rollover = false,
     bool ensureEnglish = true,
     bool waitUntilIdle = true,
   }) async {
@@ -815,10 +816,15 @@ class DongleController extends ChangeNotifier {
     await _setWakelock(true);
     try {
       if (_asciiBurstChar != null) {
-        // ---- v0.3.0 ULTRA-FAST ASCII_BURST PATH (64KB Autonomous Spool) ----
+        // ---- v0.4.0 ULTRA-FAST ASCII_BURST PATH (64KB Autonomous Spool + Rollover) ----
         if (_controlChar != null) {
           await _controlChar!.write(
-            IhProtocol.buildSetBurstTimingControl(pressMs, gapMs, enterGapMs),
+            IhProtocol.buildSetBurstTimingControl(
+              pressMs,
+              gapMs,
+              enterGapMs,
+              rollover: rollover,
+            ),
             withoutResponse: false,
           );
         }
@@ -1000,6 +1006,7 @@ class DongleController extends ChangeNotifier {
     required int burstPressMs,
     required int burstGapMs,
     required int burstEnterGapMs,
+    bool rollover = false,
     int stage1PressMs = 10,
     int stage1GapMs = 12,
     bool ensureEnglish = true,
@@ -1034,6 +1041,7 @@ class DongleController extends ChangeNotifier {
               burstPressMs,
               burstGapMs,
               burstEnterGapMs,
+              rollover: rollover,
             ),
             withoutResponse: false,
           );
@@ -1061,7 +1069,9 @@ class DongleController extends ChangeNotifier {
       final totalUnits = stage1Ops.length + stage2Bytes.length;
       _totalJobOps = totalUnits;
       _sentJobOps = 0;
-      _avgMsPerOp = (2.0 + burstPressMs + burstGapMs);
+      _avgMsPerOp = rollover
+          ? (1.2 + burstPressMs)
+          : (2.0 + burstPressMs + burstGapMs);
       notifyListeners();
 
       final maxPayload = (_negotiatedMtu - 3).clamp(20, 200);

@@ -29,6 +29,30 @@ void main() {
       expect(BatchTransferBuilder.isProjectBloat('mobile/pubspec.lock'), isTrue);
       expect(BatchTransferBuilder.isProjectBloat('src/main.dart'), isFalse);
       expect(BatchTransferBuilder.isProjectBloat('docs/가이드.md'), isFalse);
+      expect(BatchTransferBuilder.isMediaOrBinaryFile('assets/logo.png'), isTrue);
+      expect(BatchTransferBuilder.isMediaOrBinaryFile('dist/app.min.js'), isTrue);
+      expect(BatchTransferBuilder.isMediaOrBinaryFile('web/bundle.js.map'), isTrue);
+      expect(BatchTransferBuilder.isMediaOrBinaryFile('src/main.dart'), isFalse);
+    });
+
+    test('ZeroShiftBase44 round-trips arbitrary bytes using ONLY unshifted keys', () {
+      // Test all 256 byte values (even length) + odd length (257 bytes)
+      final evenBytes = Uint8List.fromList(List.generate(256, (i) => i));
+      final oddBytes = Uint8List.fromList([...evenBytes, 0xAB]);
+
+      for (final data in [evenBytes, oddBytes, Uint8List(0), Uint8List.fromList([0]), Uint8List.fromList([255, 255])]) {
+        final encoded = ZeroShiftBase44.encode(data);
+        // Verify ZERO uppercase or shifted ASCII characters
+        for (final ch in encoded.split('')) {
+          expect(ZeroShiftBase44.alphabet.contains(ch), isTrue,
+              reason: 'Non-Base44 char: $ch');
+        }
+        // Verify whitespace is ignored on decode
+        final withSpaces = encoded.length > 10
+            ? '${encoded.substring(0, 5)} ${encoded.substring(5)}\n'
+            : encoded;
+        expect(ZeroShiftBase44.decode(withSpaces), equals(data));
+      }
     });
   });
 
@@ -63,13 +87,15 @@ void main() {
       expect(plan.fileCount, 2);
       expect(plan.compressedBytes, lessThan(plan.originalBytes));
 
-      // Reassemble base64 slices -> decode -> verify SHA-256 -> gunzip -> untar
-      final joinedB64 = plan.chunks.map((c) => c.base64Slice).join();
-      final decodedTgz = base64Decode(joinedB64);
-      final actualHash = sha256.convert(decodedTgz).toString();
+      // Reassemble encoded slices -> decode Base44 -> verify SHA-256 -> decompress -> untar
+      final joined = plan.chunks.map((c) => c.base64Slice).join();
+      final decodedArchive = ZeroShiftBase44.decode(joined);
+      final actualHash = sha256.convert(decodedArchive).toString();
       expect(actualHash, plan.sha256Hex);
 
-      final tarData = GZipDecoder().decodeBytes(decodedTgz);
+      final tarData = plan.archiveFormat == 'tar.bz2'
+          ? BZip2Decoder().decodeBytes(decodedArchive)
+          : GZipDecoder().decodeBytes(decodedArchive);
       final restored = TarDecoder().decodeBytes(tarData);
       final restoredGuide =
           restored.firstWhere((e) => e.name == 'docs/가이드.md');
@@ -145,45 +171,56 @@ void main() {
             expect(plan.autonomousSetupCommand, isNotNull);
             expect(plan.autonomousSetupCommand, contains('Windows.Forms.TextBox'));
             expect(plan.autonomousSetupCommand, contains('AcceptsReturn=\$false'));
-            expect(plan.autonomousSetupCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
-            expect(plan.autonomousSetupCommand, contains('tar -xzf \$p'));
+            expect(plan.autonomousSetupCommand, contains(ZeroShiftBase44.alphabet));
+            expect(plan.autonomousSetupCommand, contains('tar -xf \$p'));
             expect(plan.autonomousSetupCommand, contains(plan.sha256Hex));
             expect(plan.autonomousBurstPayload, isNotNull);
             expect(plan.autonomousBurstPayload!.endsWith('\n'), isTrue);
             expect(plan.chunks.first.popupSetupCommand, contains('Windows.Forms.TextBox'));
             expect(plan.chunks.first.popupPayload!.endsWith('\n'), isTrue);
-            expect(plan.finalizeCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
-            expect(plan.finalizeCommand, contains('tar -xzf \$f'));
+            expect(plan.finalizeCommand, contains('tar -xf \$p'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
           case BatchShell.windowsCmd:
             expect(plan.chunks.first.command, contains('>>_ih_001.b64 echo '));
             expect(plan.finalizeCommand, contains('certutil -f -decode'));
-            expect(plan.finalizeCommand, contains('tar -xzf _ih_out.tgz'));
+            expect(plan.finalizeCommand, contains('tar -xf _ih_out.'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
           case BatchShell.macosTerminal:
             expect(plan.finalizeCommand, contains('base64 -d'));
-            expect(plan.finalizeCommand, contains('tar -xzf _ih_out.tgz'));
+            expect(plan.finalizeCommand, contains('tar -xf _ih_out.'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
         }
       }
     });
 
-    test('estimates Held-Shift burst duration realistically for 38.5k Base64',
-        () {
-      // Realistic Base64 with uppercase/lowercase/digit runs
-      final sample38k = 'ABcd12EFgh' * 3850;
-      final ultraEta = BatchTransferBuilder.estimateBurstDuration(
-        sample38k,
-        BatchSpeedProfile.ultraFast,
+    test('estimates Zero-Shift Base44 + 1-Key Rollover duration (4-6x faster)', () {
+      // Zero-Shift Base44 stream (no Shift keys!)
+      final sample30k = 'abcdefghij0123456789-=[];,./ab' * 1000;
+      final turboEta = BatchTransferBuilder.estimateBurstDuration(
+        sample30k,
+        BatchSpeedProfile.rolloverTurbo,
       );
       final fastEta = BatchTransferBuilder.estimateBurstDuration(
-        sample38k,
+        sample30k,
         BatchSpeedProfile.fast,
       );
+      final stdEta = BatchTransferBuilder.estimateBurstDuration(
+        sample30k,
+        BatchSpeedProfile.balanced,
+      );
 
-      expect(ultraEta.inSeconds, lessThan(700));
-      expect(fastEta.inSeconds, lessThan(820));
-      expect(ultraEta.inSeconds, lessThan(fastEta.inSeconds));
+      expect(turboEta.inSeconds, lessThan(110));
+      expect(fastEta.inSeconds, lessThan(140));
+      expect(fastEta.inSeconds * 3, lessThan(stdEta.inSeconds));
+
+      // Verify 5-byte CTRL_SET_BURST_TIMING packet carries rollover flag
+      final pkt = IhProtocol.buildSetBurstTimingControl(
+        3,
+        4,
+        50,
+        rollover: true,
+      );
+      expect(pkt, equals([0x05, 3, 4, 50, 0x01]));
     });
 
     test('parses v2 12-byte DongleStatus with 64KB burst spool counters', () {

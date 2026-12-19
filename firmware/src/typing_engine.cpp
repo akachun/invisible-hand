@@ -153,15 +153,16 @@ void TypingEngine::setDefaultDelays(uint16_t pressMs, uint16_t gapMs) {
     IH_LOGF("Default delays updated: press=%ums, gap=%ums", pressMs, gapMs);
 }
 
-void TypingEngine::setBurstTimings(uint8_t pressMs, uint8_t gapMs, uint8_t enterGapMs) {
+void TypingEngine::setBurstTimings(uint8_t pressMs, uint8_t gapMs, uint8_t enterGapMs, uint8_t flags) {
     if (pressMs > 50) pressMs = 50;
     if (gapMs > 50) gapMs = 50;
     if (enterGapMs < 5) enterGapMs = 5;
     burstPressMs_    = pressMs;
     burstGapMs_      = gapMs;
     burstEnterGapMs_ = enterGapMs;
-    IH_LOGF("Burst timings updated: press=%ums, gap=%ums, enter=%ums",
-            pressMs, gapMs, enterGapMs);
+    burstRollover_   = (flags & BURST_FLAG_ROLLOVER) != 0;
+    IH_LOGF("Burst timings updated: press=%ums, gap=%ums, enter=%ums, rollover=%d",
+            pressMs, gapMs, enterGapMs, burstRollover_ ? 1 : 0);
 }
 
 uint16_t TypingEngine::getQueueUsed() const {
@@ -205,9 +206,10 @@ void TypingEngine::workerLoop() {
     while (true) {
         // Priority 1: Drain structured HID actions first (e.g. ENSURE_CAPS, IME switch)
         if (xQueueReceive(queue_, &action, 0) == pdTRUE) {
-            if (heldBurstMod_ != 0) {
+            if (heldBurstMod_ != 0 || heldBurstUsage_ != 0) {
                 keyboard_->releaseAll();
-                heldBurstMod_ = 0;
+                heldBurstMod_   = 0;
+                heldBurstUsage_ = 0;
             }
             if (abortRequested_) {
                 abortRequested_ = false;
@@ -250,6 +252,8 @@ void TypingEngine::workerLoop() {
                 abortRequested_ = false;
                 xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
                 keyboard_->releaseAll();
+                heldBurstMod_   = 0;
+                heldBurstUsage_ = 0;
                 busy_ = false;
                 burstSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();
@@ -263,7 +267,8 @@ void TypingEngine::workerLoop() {
                 abortRequested_ = false;
                 xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
                 keyboard_->releaseAll();
-                heldBurstMod_ = 0;
+                heldBurstMod_   = 0;
+                heldBurstUsage_ = 0;
                 busy_ = false;
                 burstSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();
@@ -273,7 +278,8 @@ void TypingEngine::workerLoop() {
             ++burstSinceNotify;
             if (uxQueueMessagesWaiting(queue_) == 0 && getBurstUsed() == 0) {
                 keyboard_->releaseAll();
-                heldBurstMod_ = 0;
+                heldBurstMod_   = 0;
+                heldBurstUsage_ = 0;
                 busy_ = false;
                 burstSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();
@@ -285,9 +291,10 @@ void TypingEngine::workerLoop() {
         }
 
         // Nothing pending: sleep cleanly until work or abort arrives
-        if (busy_ || heldBurstMod_ != 0) {
+        if (busy_ || heldBurstMod_ != 0 || heldBurstUsage_ != 0) {
             keyboard_->releaseAll();
-            heldBurstMod_ = 0;
+            heldBurstMod_   = 0;
+            heldBurstUsage_ = 0;
             busy_ = false;
             if (onStatusChanged_) onStatusChanged_();
         }
@@ -296,7 +303,8 @@ void TypingEngine::workerLoop() {
         if (notified & NOTIFY_ABORT_BIT) {
             abortRequested_ = false;
             keyboard_->releaseAll();
-            heldBurstMod_ = 0;
+            heldBurstMod_   = 0;
+            heldBurstUsage_ = 0;
         }
     }
 }
@@ -334,14 +342,17 @@ void TypingEngine::executeBurstByte(uint8_t ch) {
         return;
     }
 
+    const bool isEnter = (ch == '\n');
+
     // Held-Shift state machine:
     // - Keeps Shift held down across consecutive shifted chars (fast, zero redundant toggles)
     // - Applies a full 8ms settle ONLY when Shift transitions (0->Shift or Shift->0)
     //   so Windows NEVER bleeds Shift into adjacent digits/quotes ('2'->'@', '\''->'"').
     if (key.mod != heldBurstMod_) {
-        if (heldBurstMod_ != 0) {
+        if (heldBurstMod_ != 0 || heldBurstUsage_ != 0) {
             keyboard_->releaseAll();
-            heldBurstMod_ = 0;
+            heldBurstMod_   = 0;
+            heldBurstUsage_ = 0;
             if (!interruptibleDelay(IH_BURST_MOD_SETTLE_MS)) return;
         }
         if (key.mod != 0) {
@@ -349,9 +360,49 @@ void TypingEngine::executeBurstByte(uint8_t ch) {
             heldBurstMod_ = key.mod;
             if (!interruptibleDelay(IH_BURST_MOD_SETTLE_MS)) {
                 keyboard_->releaseAll();
-                heldBurstMod_ = 0;
+                heldBurstMod_   = 0;
+                heldBurstUsage_ = 0;
                 return;
             }
+        }
+    }
+
+    if (burstRollover_ && !isEnter) {
+        // 1-Key Rollover Pipelining (Zero-Overlap Direct Handoff):
+        // - For repeated identical keys (e.g. "aa"), release first + wait gapMs.
+        // - For distinct consecutive keys (~97.7% in Base44), directly send [mod, newUsage]:
+        //   USB HID host atomically processes prev-UP + new-DOWN in ONE 1ms frame (2x faster!).
+        if (heldBurstUsage_ == key.usage) {
+            keyboard_->sendRaw(heldBurstMod_, 0);
+            heldBurstUsage_ = 0;
+            if (burstGapMs_ > 0 && !interruptibleDelay(burstGapMs_)) {
+                keyboard_->releaseAll();
+                heldBurstMod_   = 0;
+                heldBurstUsage_ = 0;
+                return;
+            }
+        }
+
+        keyboard_->sendRaw(heldBurstMod_, key.usage);
+        heldBurstUsage_ = key.usage;
+        if (burstPressMs_ > 0 && !interruptibleDelay(burstPressMs_)) {
+            keyboard_->releaseAll();
+            heldBurstMod_   = 0;
+            heldBurstUsage_ = 0;
+            return;
+        }
+        return;
+    }
+
+    // Standard mode (or Enter key): release any previously held rolled-over key first
+    if (heldBurstUsage_ != 0) {
+        keyboard_->sendRaw(heldBurstMod_, 0);
+        heldBurstUsage_ = 0;
+        if (burstGapMs_ > 0 && !interruptibleDelay(burstGapMs_)) {
+            keyboard_->releaseAll();
+            heldBurstMod_   = 0;
+            heldBurstUsage_ = 0;
+            return;
         }
     }
 
@@ -359,17 +410,19 @@ void TypingEngine::executeBurstByte(uint8_t ch) {
     keyboard_->sendRaw(heldBurstMod_, key.usage);
     if (burstPressMs_ > 0 && !interruptibleDelay(burstPressMs_)) {
         keyboard_->releaseAll();
-        heldBurstMod_ = 0;
+        heldBurstMod_   = 0;
+        heldBurstUsage_ = 0;
         return;
     }
 
     // Release ONLY the character key while preserving heldBurstMod_ for the next character
     keyboard_->sendRaw(heldBurstMod_, 0);
 
-    uint8_t gap = (ch == '\n') ? burstEnterGapMs_ : burstGapMs_;
+    uint8_t gap = isEnter ? burstEnterGapMs_ : burstGapMs_;
     if (gap > 0 && !interruptibleDelay(gap)) {
         keyboard_->releaseAll();
-        heldBurstMod_ = 0;
+        heldBurstMod_   = 0;
+        heldBurstUsage_ = 0;
     }
 }
 

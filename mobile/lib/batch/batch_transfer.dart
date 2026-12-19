@@ -28,6 +28,7 @@ class BatchSpeedProfile {
     required this.pressMs,
     required this.gapMs,
     required this.enterGapMs,
+    this.rollover = false,
   });
 
   final String name;
@@ -36,30 +37,37 @@ class BatchSpeedProfile {
   final int gapMs;
   final int enterGapMs;
 
-  /// Fast mode for macOS Terminal / Windows CMD (lighter console overhead)
-  static const ultraFast = BatchSpeedProfile(
-    name: '빠름 (Mac/CMD)',
-    subtitle: '5/6ms · ~60자/초',
-    pressMs: 5,
-    gapMs: 6,
-    enterGapMs: 45,
+  /// Enables firmware 1-Key Rollover Pipelining (1 USB report/char instead of 2)
+  final bool rollover;
+
+  /// Extreme 1-key rollover speed for Win32 TextBox + Zero-Shift Base44 (~300 chars/s)
+  static const rolloverTurbo = BatchSpeedProfile(
+    name: '극한 터보 (2ms Rollover)',
+    subtitle: '2/3ms · ~300자/초',
+    pressMs: 2,
+    gapMs: 3,
+    enterGapMs: 50,
+    rollover: true,
   );
 
-  /// Proven zero-drop speed on Windows PowerShell with Held-Shift state machine
+  /// Recommended 1-key rollover speed for Win32 TextBox / macOS (~220 chars/s, 4.5x faster!)
   static const fast = BatchSpeedProfile(
-    name: '표준·무오타 (기본 추천)',
+    name: '초고속 Rollover (기본 추천)',
+    subtitle: '3/4ms · ~220자/초',
+    pressMs: 3,
+    gapMs: 4,
+    enterGapMs: 50,
+    rollover: true,
+  );
+
+  /// Proven zero-drop standard speed without rollover (works on all firmware versions)
+  static const balanced = BatchSpeedProfile(
+    name: '표준·무오타 (호환)',
     subtitle: '6/8ms · ~50자/초',
     pressMs: 6,
     gapMs: 8,
     enterGapMs: 50,
-  );
-
-  static const balanced = BatchSpeedProfile(
-    name: '안정',
-    subtitle: '8/10ms · ~42자/초',
-    pressMs: 8,
-    gapMs: 10,
-    enterGapMs: 60,
+    rollover: false,
   );
 
   static const safe = BatchSpeedProfile(
@@ -68,14 +76,77 @@ class BatchSpeedProfile {
     pressMs: 12,
     gapMs: 16,
     enterGapMs: 80,
+    rollover: false,
   );
 
   static const List<BatchSpeedProfile> presets = [
-    ultraFast,
+    rolloverTurbo,
     fast,
     balanced,
     safe,
   ];
+}
+
+/// Zero-Shift Base44 binary-to-text encoder (RFC 9285 Base45-style: 2 bytes -> 3 chars).
+/// Uses ONLY 44 unshifted US-QWERTY keys (`mod == 0`) with zero backtick/backslash/quotes:
+/// - Eliminates 100% of 8ms Windows Shift transitions
+/// - Enables 1-Key Rollover Pipelining at 200-330 chars/sec with zero Shift bleed!
+class ZeroShiftBase44 {
+  static const String alphabet =
+      'abcdefghijklmnopqrstuvwxyz0123456789-=[];,./';
+  static const int base = 44;
+  static const int baseSq = 44 * 44; // 1936
+
+  static String encode(Uint8List bytes) {
+    final sb = StringBuffer();
+    final len = bytes.length;
+    var i = 0;
+    while (i + 1 < len) {
+      final v = (bytes[i] << 8) | bytes[i + 1];
+      sb.write(alphabet[v % base]);
+      final q1 = v ~/ base;
+      sb.write(alphabet[q1 % base]);
+      sb.write(alphabet[q1 ~/ base]);
+      i += 2;
+    }
+    if (i < len) {
+      final v = bytes[i];
+      sb.write(alphabet[v % base]);
+      sb.write(alphabet[v ~/ base]);
+    }
+    return sb.toString();
+  }
+
+  static Uint8List decode(String text) {
+    final map = <int, int>{};
+    for (var i = 0; i < base; i++) {
+      map[alphabet.codeUnitAt(i)] = i;
+    }
+    final clean = <int>[];
+    for (var i = 0; i < text.length; i++) {
+      final cu = text.codeUnitAt(i);
+      if (cu == 0x20 || cu == 0x0A || cu == 0x0D || cu == 0x09) continue;
+      final idx = map[cu];
+      if (idx == null) {
+        throw FormatException('Invalid Base44 char: ${text[i]}');
+      }
+      clean.add(idx);
+    }
+
+    final out = BytesBuilder(copy: false);
+    var i = 0;
+    while (i + 2 < clean.length) {
+      final v = clean[i] + clean[i + 1] * base + clean[i + 2] * baseSq;
+      out.addByte((v >> 8) & 0xFF);
+      out.addByte(v & 0xFF);
+      i += 3;
+    }
+    if (i + 1 < clean.length) {
+      final v = clean[i] + clean[i + 1] * base;
+      out.addByte(v & 0xFF);
+    }
+    return out.takeBytes();
+  }
 }
 
 class BatchFileItem {
@@ -84,12 +155,14 @@ class BatchFileItem {
     required this.bytes,
     this.selected = true,
     this.isBloat = false,
+    this.isMediaOrBinary = false,
   });
 
   final String path;
   final Uint8List bytes;
   bool selected;
   final bool isBloat;
+  final bool isMediaOrBinary;
 
   int get size => bytes.length;
 }
@@ -127,6 +200,8 @@ class BatchPlan {
     required this.fileCount,
     required this.originalBytes,
     required this.archiveBytes,
+    required this.archiveFormat,
+    required this.encodingLabel,
     required this.sha256Hex,
     required this.base64Length,
     required this.initCommand,
@@ -142,8 +217,15 @@ class BatchPlan {
   final int fileCount;
   final int originalBytes;
 
-  /// Solid .tar.gz compressed archive bytes (30-45% smaller than .zip for code projects)
+  /// Solid compressed archive bytes (auto-best of BZip2 L9 vs GZip L9)
   final Uint8List archiveBytes;
+
+  /// Winning archive format label: 'tar.bz2' or 'tar.gz'
+  final String archiveFormat;
+
+  /// Wire payload encoding label: 'Base44 (Zero-Shift)' or 'Base64'
+  final String encodingLabel;
+
   final String sha256Hex;
   final int base64Length;
   final String initCommand;
@@ -163,7 +245,7 @@ class BatchPlan {
 
   String get fullScript {
     if (autonomousSetupCommand != null && autonomousBurstPayload != null) {
-      return '$autonomousSetupCommand# [WinForms TextBox -> ${autonomousBurstPayload!.length} Base64 chars + Enter]\n';
+      return '$autonomousSetupCommand# [WinForms TextBox -> ${autonomousBurstPayload!.length} $encodingLabel chars + Enter]\n';
     }
     final sb = StringBuffer()..write(initCommand);
     for (final c in chunks) {
@@ -215,6 +297,26 @@ class BatchTransferBuilder {
     '.nuxt',
     '.idea',
   };
+
+  static const Set<String> _mediaBinaryExts = {
+    '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.svg', '.avif',
+    '.mp4', '.mov', '.avi', '.mkv', '.webm', '.mp3', '.wav', '.ogg', '.flac',
+    '.pdf', '.psd', '.ai', '.sketch', '.fig', '.xlsx', '.xls', '.pptx', '.docx',
+    '.woff', '.woff2', '.ttf', '.otf', '.eot',
+    '.zip', '.tar', '.gz', '.bz2', '.xz', '.7z', '.rar',
+    '.jar', '.apk', '.ipa', '.aab', '.exe', '.dll', '.so', '.dylib', '.a', '.o',
+    '.pyc', '.class', '.wasm', '.map', '.sqlite', '.db', '.bin', '.dat',
+  };
+
+  /// Returns true if the file is an image, media asset, font, binary, or sourcemap
+  /// that typically dominates repo size while not being editable source code.
+  static bool isMediaOrBinaryFile(String cleanPath) {
+    final lower = cleanPath.toLowerCase();
+    if (lower.endsWith('.min.js') || lower.endsWith('.min.css')) return true;
+    final dot = lower.lastIndexOf('.');
+    if (dot < 0) return false;
+    return _mediaBinaryExts.contains(lower.substring(dot));
+  }
 
   /// Returns true if the path belongs to common build/dependency bloat folders.
   static bool isProjectBloat(String cleanPath) {
@@ -296,22 +398,25 @@ class BatchTransferBuilder {
           ? content
           : Uint8List.fromList(content as List<int>);
       final bloat = isProjectBloat(cleanPath);
+      final mediaBin = isMediaOrBinaryFile(cleanPath);
       items.add(
         BatchFileItem(
           path: cleanPath,
           bytes: bytes,
           selected: !(autoExcludeBloat && bloat),
           isBloat: bloat,
+          isMediaOrBinary: mediaBin,
         ),
       );
     }
 
-    items.sort((a, b) => a.path.compareTo(b.path));
+    items.sort((a, b) => b.size.compareTo(a.size));
     return items;
   }
 
-  /// Packs selected files into a solid `.tar.gz` (Deflate Level 9 across all files),
-  /// computes SHA-256, splits Base64 into resumable chunks, and builds OS commands.
+  /// Packs selected files into solid `.tar` compressed with auto-best of BZip2 L9 (900KB BWT)
+  /// vs GZip L9 (32KB Deflate), computes SHA-256, encodes as Zero-Shift Base44 (PowerShell)
+  /// or Base64 (CMD/macOS), splits into resumable chunks, and builds OS commands.
   static BatchPlan buildPlan({
     required List<BatchFileItem> files,
     required BatchShell shell,
@@ -332,33 +437,40 @@ class BatchTransferBuilder {
       archive.addFile(ArchiveFile(f.path, f.bytes.length, f.bytes));
     }
 
-    // Solid compression: TAR all files into one contiguous stream, then GZIP at max level
+    // Solid compression: TAR all files into one contiguous stream, then pick smaller of BZip2 vs GZip!
     final tarBytes = TarEncoder().encode(archive);
-    final tgzBytes = Uint8List.fromList(
+    final gzBytes = Uint8List.fromList(
       GZipEncoder().encode(tarBytes, level: DeflateLevel.bestCompression),
     );
+    final bz2Bytes = Uint8List.fromList(BZip2Encoder().encode(tarBytes));
 
-    final sha256Hex = sha256.convert(tgzBytes).toString().toLowerCase();
-    final b64 = base64Encode(tgzBytes);
+    final bool useBz2 = bz2Bytes.length < gzBytes.length;
+    final compressedBytes = useBz2 ? bz2Bytes : gzBytes;
+    final archiveFormat = useBz2 ? 'tar.bz2' : 'tar.gz';
+    final archiveFileName = useBz2 ? '_ih_out.tbz2' : '_ih_out.tgz';
 
-    // Ensure chunk size is a clean multiple of 4 (valid Base64 quantum)
-    final safeChunkSize = ((chunkBase64Chars.clamp(760, 15200)) ~/ 4) * 4;
+    final sha256Hex = sha256.convert(compressedBytes).toString().toLowerCase();
+    final isPs = shell == BatchShell.windowsPowerShell;
+    final encodedPayload = isPs
+        ? ZeroShiftBase44.encode(compressedBytes)
+        : base64Encode(compressedBytes);
+    final encodingLabel = isPs ? 'Base44 (Zero-Shift)' : 'Base64';
+    final chunkExt = isPs ? 'b44' : 'b64';
+
+    // Ensure chunk size is a clean multiple of 12 (valid quantum for BOTH Base64 [4] & Base44 [3]!)
+    final safeChunkSize = ((chunkBase64Chars.clamp(756, 15192)) ~/ 12) * 12;
     final chunks = <BatchChunk>[];
     var chunkIndex = 1;
 
-    for (var offset = 0; offset < b64.length; offset += safeChunkSize) {
-      final end = (offset + safeChunkSize > b64.length)
-          ? b64.length
+    for (var offset = 0; offset < encodedPayload.length; offset += safeChunkSize) {
+      final end = (offset + safeChunkSize > encodedPayload.length)
+          ? encodedPayload.length
           : offset + safeChunkSize;
-      final slice = b64.substring(offset, end);
-      final fileName = '_ih_${chunkIndex.toString().padLeft(3, '0')}.b64';
+      final slice = encodedPayload.substring(offset, end);
+      final fileName = '_ih_${chunkIndex.toString().padLeft(3, '0')}.$chunkExt';
       final cmd = _buildChunkCommand(shell, fileName, slice);
-      final popupSetup = shell == BatchShell.windowsPowerShell
-          ? _buildPsChunkPopupSetup(fileName)
-          : null;
-      final popupPayload = shell == BatchShell.windowsPowerShell
-          ? _formatPopupBase64Payload(slice)
-          : null;
+      final popupSetup = isPs ? _buildPsChunkPopupSetup(fileName) : null;
+      final popupPayload = isPs ? _formatPopupBase64Payload(slice) : null;
       chunks.add(
         BatchChunk(
           index: chunkIndex,
@@ -372,36 +484,38 @@ class BatchTransferBuilder {
       chunkIndex++;
     }
 
-    final isPs = shell == BatchShell.windowsPowerShell;
     return BatchPlan(
       shell: shell,
       outputDir: safeDir,
       fileCount: selected.length,
       originalBytes: originalTotal,
-      archiveBytes: tgzBytes,
+      archiveBytes: compressedBytes,
+      archiveFormat: archiveFormat,
+      encodingLabel: encodingLabel,
       sha256Hex: sha256Hex,
-      base64Length: b64.length,
+      base64Length: encodedPayload.length,
       initCommand: _buildInitCommand(shell),
       chunks: chunks,
-      finalizeCommand: _buildFinalizeCommand(shell, safeDir, sha256Hex),
-      autonomousSetupCommand:
-          isPs ? _buildPsAutonomousPopupSetup(safeDir, sha256Hex) : null,
-      autonomousBurstPayload: isPs ? _formatPopupBase64Payload(b64) : null,
+      finalizeCommand:
+          _buildFinalizeCommand(shell, safeDir, sha256Hex, archiveFileName),
+      autonomousSetupCommand: isPs
+          ? _buildPsAutonomousPopupSetup(safeDir, sha256Hex, archiveFileName)
+          : null,
+      autonomousBurstPayload:
+          isPs ? _formatPopupBase64Payload(encodedPayload) : null,
     );
   }
 
-  /// Estimates physical typing time mirroring v0.3.3 Held-Shift executeBurstByte():
-  /// - 2ms USB HID ACK cycle (press + release)
-  /// - 8ms modifier settle ONLY when Shift transitions (0<->Shift)
+  /// Estimates physical typing time mirroring v0.4.0 Held-Shift + 1-Key Rollover executeBurstByte().
   static Duration estimateBurstDuration(
     String script,
     BatchSpeedProfile speed,
   ) {
-    const usbAckCycleMs = 2;
     const modSettleMs = 8;
 
     var totalMs = 0;
     var heldShifted = false;
+    var prevCode = -1;
 
     bool isShiftedAscii(int c) {
       if (c >= 0x41 && c <= 0x5A) return true; // A-Z
@@ -418,12 +532,22 @@ class BatchTransferBuilder {
       if (shifted != heldShifted) {
         totalMs += modSettleMs + 1;
         heldShifted = shifted;
+        prevCode = -1;
       }
 
       if (code == 0x0A) {
-        totalMs += usbAckCycleMs + speed.pressMs + speed.enterGapMs;
+        totalMs += 2 + speed.pressMs + speed.enterGapMs;
+        prevCode = -1;
+      } else if (speed.rollover) {
+        // 1-Key Rollover: 1 USB frame (1ms) + pressMs; extra release + gapMs ONLY on identical key!
+        if (code == prevCode) {
+          totalMs += 1 + speed.gapMs;
+        }
+        totalMs += 1 + speed.pressMs;
+        prevCode = code;
       } else {
-        totalMs += usbAckCycleMs + speed.pressMs + speed.gapMs;
+        totalMs += 2 + speed.pressMs + speed.gapMs;
+        prevCode = code;
       }
     }
     return Duration(milliseconds: totalMs);
@@ -445,11 +569,26 @@ class BatchTransferBuilder {
     return '${_wrapLines(b64, cols: lineWrapCols).join(' ')}\n';
   }
 
+  /// Compact PowerShell inline Zero-Shift Base44 decoder -> writes decoded bytes to `$p`.
+  static const String _psBase44DecodeToP =
+      "\$a='${ZeroShiftBase44.alphabet}';\$m=@{};"
+      "for(\$i=0;\$i -lt 44;\$i++){\$m[\$a[\$i]]=\$i};"
+      "\$s=\$b -replace '\\s','';"
+      "\$o=New-Object Collections.Generic.List[byte];"
+      "for(\$i=0;\$i -lt \$s.Length;\$i+=3){"
+      "if(\$i+2 -lt \$s.Length){"
+      "\$v=\$m[\$s[\$i]]+\$m[\$s[\$i+1]]*44+\$m[\$s[\$i+2]]*1936;"
+      "\$o.Add([byte](\$v -shr 8));\$o.Add([byte](\$v -band 255))"
+      "}else{\$o.Add([byte](\$m[\$s[\$i]]+\$m[\$s[\$i+1]]*44))}};"
+      "[IO.File]::WriteAllBytes(\$p,\$o.ToArray());";
+
   /// Compact 1-line PowerShell WinForms native Win32 TextBox receiver for 1-shot autonomous spool.
-  /// Bypasses Windows Terminal (ConPTY) & PSReadLine completely — identical engine to Notepad!
+  /// Receives Zero-Shift Base44 directly into Win32 EDIT (zero ConPTY, zero Shift keys!),
+  /// decodes to tar.bz2/tar.gz, verifies SHA-256, and extracts via built-in `tar -xf`.
   static String _buildPsAutonomousPopupSetup(
     String outputDir,
     String sha256Hex,
+    String archiveFileName,
   ) {
     return "Add-Type -AssemblyName System.Windows.Forms;"
         "\$f=New-Object Windows.Forms.Form;\$f.Text='InvisibleHand';\$f.TopMost=\$true;"
@@ -459,12 +598,12 @@ class BatchTransferBuilder {
         "\$f.AcceptButton=\$b;\$f.Controls.Add(\$t);\$f.Controls.Add(\$b);\$f.ActiveControl=\$t;"
         "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
         "if(\$f.ShowDialog() -eq 'OK'){"
-        "\$p=Join-Path \$PWD '_ih_out.tgz';"
-        "[IO.File]::WriteAllBytes(\$p,[Convert]::FromBase64String(\$t.Text));"
+        "\$b=\$t.Text;\$p=Join-Path \$PWD '$archiveFileName';"
+        "$_psBase44DecodeToP"
         "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower();"
         "if(\$h -eq '$sha256Hex'){"
         "mkdir -Force '$outputDir'|Out-Null;"
-        "tar -xzf \$p -C '$outputDir';rm \$p;"
+        "tar -xf \$p -C '$outputDir';rm \$p;"
         "echo 'OK_EXTRACTED: $outputDir'"
         "}else{echo \"HASH_MISMATCH: \$h\"}}\n";
   }
@@ -485,9 +624,11 @@ class BatchTransferBuilder {
   static String _buildInitCommand(BatchShell shell) {
     return switch (shell) {
       BatchShell.windowsPowerShell =>
-        'Remove-Item -ErrorAction SilentlyContinue _ih_*.b64,_ih_out.tgz\n',
-      BatchShell.windowsCmd => 'del /q _ih_*.b64 _ih_out.tgz 2>nul\n',
-      BatchShell.macosTerminal => 'rm -f _ih_*.b64 _ih_out.tgz\n',
+        'Remove-Item -ErrorAction SilentlyContinue _ih_*.b44,_ih_*.b64,_ih_out.tgz,_ih_out.tbz2\n',
+      BatchShell.windowsCmd =>
+        'del /q _ih_*.b64 _ih_out.tgz _ih_out.tbz2 2>nul\n',
+      BatchShell.macosTerminal =>
+        'rm -f _ih_*.b64 _ih_out.tgz _ih_out.tbz2\n',
     };
   }
 
@@ -542,40 +683,39 @@ class BatchTransferBuilder {
     BatchShell shell,
     String outputDir,
     String sha256Hex,
+    String archiveFileName,
   ) {
     return switch (shell) {
-      // Windows 10 1803+ / 11 built-in tar.exe (bsdtar) natively extracts .tar.gz with UTF-8 filenames!
-      // Split across short lines so PowerShell PSReadLine never chokes on a single huge line,
-      // and always resolve via (Join-Path $PWD '_ih_out.tgz') for .NET WriteAllBytes.
+      // Windows 10 1803+ / 11 built-in tar.exe (bsdtar) auto-detects both .tar.bz2 & .tar.gz via `tar -xf`!
       BatchShell.windowsPowerShell =>
-        "\$b=(Get-ChildItem _ih_*.b64|Sort-Object Name|%{Get-Content -Raw \$_})-join ''\n"
-            "\$f=Join-Path \$PWD '_ih_out.tgz'\n"
-            "[IO.File]::WriteAllBytes(\$f,[Convert]::FromBase64String(\$b))\n"
-            "\$h=(Get-FileHash \$f -Algorithm SHA256).Hash.ToLower()\n"
+        "\$b=(Get-ChildItem _ih_*.b44|Sort-Object Name|%{Get-Content -Raw \$_})-join ''\n"
+            "\$p=Join-Path \$PWD '$archiveFileName'\n"
+            "$_psBase44DecodeToP\n"
+            "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower()\n"
             "if(\$h -eq '$sha256Hex'){\n"
             "mkdir -Force '$outputDir'|Out-Null\n"
-            "tar -xzf \$f -C '$outputDir'\n"
-            "rm _ih_*.b64,\$f\n"
+            "tar -xf \$p -C '$outputDir'\n"
+            "rm _ih_*.b44,\$p\n"
             "echo 'OK_EXTRACTED: $outputDir'\n"
             "}else{echo \"HASH_MISMATCH: \$h\"}\n",
 
-      // Pure Windows CMD using built-in certutil.exe + tar.exe
+      // Pure Windows CMD using built-in certutil.exe + tar.exe (`tar -xf` auto-detects gz/bz2)
       BatchShell.windowsCmd =>
-        'del /q _ih_all.b64 _ih_out.tgz 2>nul & '
+        'del /q _ih_all.b64 $archiveFileName 2>nul & '
             '(for /f "delims=" %f in (\'dir /b /on _ih_*.b64\') do @type "%f")>_ih_all.b64 && '
-            'certutil -f -decode _ih_all.b64 _ih_out.tgz >nul && '
-            'certutil -hashfile _ih_out.tgz SHA256 | findstr /i "$sha256Hex" && '
-            '(mkdir "$outputDir" 2>nul & tar -xzf _ih_out.tgz -C "$outputDir" && '
-            'del /q _ih_*.b64 _ih_out.tgz && echo OK_EXTRACTED: $outputDir) || '
+            'certutil -f -decode _ih_all.b64 $archiveFileName >nul && '
+            'certutil -hashfile $archiveFileName SHA256 | findstr /i "$sha256Hex" && '
+            '(mkdir "$outputDir" 2>nul & tar -xf $archiveFileName -C "$outputDir" && '
+            'del /q _ih_*.b64 $archiveFileName && echo OK_EXTRACTED: $outputDir) || '
             'echo HASH_MISMATCH\n',
 
-      // macOS / Linux Terminal
+      // macOS / Linux Terminal (`tar -xf` auto-detects both .tar.bz2 and .tar.gz)
       BatchShell.macosTerminal =>
-        'cat _ih_*.b64 | base64 -d > _ih_out.tgz && '
-            'echo "$sha256Hex  _ih_out.tgz" | shasum -a 256 -c - && '
+        'cat _ih_*.b64 | base64 -d > $archiveFileName && '
+            'echo "$sha256Hex  $archiveFileName" | shasum -a 256 -c - && '
             'mkdir -p "$outputDir" && '
-            'tar -xzf _ih_out.tgz -C "$outputDir" && '
-            'rm -f _ih_*.b64 _ih_out.tgz && echo "OK_EXTRACTED: $outputDir"\n',
+            'tar -xf $archiveFileName -C "$outputDir" && '
+            'rm -f _ih_*.b64 $archiveFileName && echo "OK_EXTRACTED: $outputDir"\n',
     };
   }
 

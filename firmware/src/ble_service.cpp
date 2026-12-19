@@ -339,7 +339,8 @@ void BleService::handleControlWrite(const uint8_t* data, size_t len) {
 
         case CTRL_SET_BURST_TIMING:
             if (len >= 4 && engine_) {
-                engine_->setBurstTimings(data[1], data[2], data[3]);
+                uint8_t flags = (len >= 5) ? data[4] : 0;
+                engine_->setBurstTimings(data[1], data[2], data[3], flags);
             }
             break;
 

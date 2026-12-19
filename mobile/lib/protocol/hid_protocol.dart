@@ -30,6 +30,9 @@ class IhProtocol {
   static const int ctrlReboot = 0xFE;
   static const int ctrlEnterBootloader = 0xFF;
 
+  // Optional flags byte for CTRL_SET_BURST_TIMING (backwards-compatible with 4-byte clients)
+  static const int burstFlagRollover = 0x01;
+
   // HID Modifier bitmasks
   static const int modLeftCtrl = 0x01;
   static const int modLeftShift = 0x02;
@@ -70,13 +73,15 @@ class IhProtocol {
   static Uint8List buildSetBurstTimingControl(
     int pressMs,
     int gapMs,
-    int enterGapMs,
-  ) {
+    int enterGapMs, {
+    bool rollover = false,
+  }) {
     return Uint8List.fromList([
       ctrlSetBurstTiming,
       pressMs.clamp(0, 50),
       gapMs.clamp(0, 50),
       enterGapMs.clamp(5, 250),
+      rollover ? burstFlagRollover : 0,
     ]);
   }
 

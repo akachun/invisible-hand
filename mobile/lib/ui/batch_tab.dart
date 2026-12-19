@@ -37,6 +37,15 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   String? _batchStatus;
   String? _batchError;
   bool _showCommandPreview = false;
+  bool _sortBySize = true;
+
+  void _applyFileSort() {
+    if (_sortBySize) {
+      _files.sort((a, b) => b.size.compareTo(a.size));
+    } else {
+      _files.sort((a, b) => a.path.compareTo(b.path));
+    }
+  }
 
   DongleController get _ctrl => widget.controller;
 
@@ -192,6 +201,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
           burstPressMs: _speed.pressMs,
           burstGapMs: _speed.gapMs,
           burstEnterGapMs: _speed.enterGapMs,
+          rollover: _speed.rollover,
           ensureEnglish: true,
           waitUntilIdle: false, // Return immediately once spooled to dongle RAM!
         );
@@ -201,6 +211,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
           pressMs: _speed.pressMs,
           gapMs: _speed.gapMs,
           enterGapMs: _speed.enterGapMs,
+          rollover: _speed.rollover,
           ensureEnglish: true,
           waitUntilIdle: false, // Return immediately once spooled to dongle RAM!
         );
@@ -283,14 +294,15 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
     });
 
     try {
-      // 1) Init (only on fresh run or if not yet sent)
+      // 1) Init (always safe non-rollover speed in terminal prompt)
       if (!_initSent) {
         setState(() => _batchStatus = '임시 파일 정리 명령 전송 중...');
         final ok = await _ctrl.sendAsciiScript(
           plan.initCommand,
-          pressMs: _speed.pressMs,
-          gapMs: _speed.gapMs,
+          pressMs: _speed.pressMs < 6 ? 6 : _speed.pressMs,
+          gapMs: _speed.gapMs < 8 ? 8 : _speed.gapMs,
           enterGapMs: _speed.enterGapMs,
+          rollover: false,
           ensureEnglish: true,
         );
         if (!ok) {
@@ -320,6 +332,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
             burstPressMs: _speed.pressMs,
             burstGapMs: _speed.gapMs,
             burstEnterGapMs: _speed.enterGapMs,
+            rollover: _speed.rollover,
             ensureEnglish: false, // already English from init
           );
         } else {
@@ -328,6 +341,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
             pressMs: _speed.pressMs,
             gapMs: _speed.gapMs,
             enterGapMs: _speed.enterGapMs,
+            rollover: _speed.rollover,
             ensureEnglish: false, // already English from init
           );
         }
@@ -345,13 +359,14 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
         await Future.delayed(const Duration(milliseconds: 350));
       }
 
-      // 3) Finalize (merge + base64 decode + SHA-256 verify + UTF-8 extract + cleanup)
+      // 3) Finalize (safe non-rollover speed in terminal prompt)
       setState(() => _batchStatus = 'SHA-256 검증 및 압축 해제 명령 전송 중...');
       final finOk = await _ctrl.sendAsciiScript(
         plan.finalizeCommand,
-        pressMs: _speed.pressMs,
-        gapMs: _speed.gapMs,
+        pressMs: _speed.pressMs < 6 ? 6 : _speed.pressMs,
+        gapMs: _speed.gapMs < 8 ? 8 : _speed.gapMs,
         enterGapMs: _speed.enterGapMs,
+        rollover: false,
         ensureEnglish: false,
       );
 
@@ -390,6 +405,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
           burstPressMs: _speed.pressMs,
           burstGapMs: _speed.gapMs,
           burstEnterGapMs: _speed.enterGapMs,
+          rollover: _speed.rollover,
           ensureEnglish: true,
         );
       } else {
@@ -398,6 +414,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
           pressMs: _speed.pressMs,
           gapMs: _speed.gapMs,
           enterGapMs: _speed.enterGapMs,
+          rollover: _speed.rollover,
           ensureEnglish: true,
         );
       }
@@ -423,9 +440,10 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
     try {
       final ok = await _ctrl.sendAsciiScript(
         plan.finalizeCommand,
-        pressMs: _speed.pressMs,
-        gapMs: _speed.gapMs,
+        pressMs: _speed.pressMs < 6 ? 6 : _speed.pressMs,
+        gapMs: _speed.gapMs < 8 ? 8 : _speed.gapMs,
         enterGapMs: _speed.enterGapMs,
+        rollover: false,
         ensureEnglish: true,
       );
       setState(() {
@@ -570,7 +588,12 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   }
 
   Widget _buildFilesCard(ColorScheme cs) {
-    final selectedCount = _files.where((f) => f.selected).length;
+    final selectedFiles = _files.where((f) => f.selected).toList();
+    final selectedCount = selectedFiles.length;
+    final selectedBytes =
+        selectedFiles.fold<int>(0, (sum, f) => sum + f.size);
+    final mediaCount = _files.where((f) => f.isMediaOrBinary).length;
+
     return Card(
       elevation: 0,
       color: cs.surfaceContainerLow,
@@ -583,14 +606,60 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               children: [
                 Expanded(
                   child: Text(
-                    '포함된 파일 ($selectedCount / ${_files.length}개 선택)',
+                    '포함된 파일 ($selectedCount / ${_files.length}개 · ${BatchTransferBuilder.formatBytes(selectedBytes)})',
                     style: const TextStyle(
                       fontWeight: FontWeight.w600,
-                      fontSize: 14,
+                      fontSize: 13.5,
                     ),
                   ),
                 ),
-                TextButton(
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                ActionChip(
+                  avatar: const Icon(Icons.code, size: 15),
+                  label: Text(
+                    mediaCount > 0
+                        ? '코드만 선택 (미디어·바이너리 $mediaCount개 제외)'
+                        : '코드만 선택',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onPressed: _runningBatch
+                      ? null
+                      : () {
+                          for (final f in _files) {
+                            f.selected = !f.isBloat && !f.isMediaOrBinary;
+                          }
+                          _rebuildPlan();
+                        },
+                ),
+                ActionChip(
+                  avatar: Icon(
+                    _sortBySize ? Icons.sort : Icons.sort_by_alpha,
+                    size: 15,
+                  ),
+                  label: Text(
+                    _sortBySize ? '용량 큰 순' : '이름순',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onPressed: _runningBatch
+                      ? null
+                      : () {
+                          setState(() {
+                            _sortBySize = !_sortBySize;
+                            _applyFileSort();
+                          });
+                        },
+                ),
+                ActionChip(
+                  label: Text(
+                    _files.every((f) => f.selected) ? '전체 해제' : '전체 선택',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
                   onPressed: _runningBatch
                       ? null
                       : () {
@@ -601,19 +670,25 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                           }
                           _rebuildPlan();
                         },
-                  child: Text(
-                    _files.every((f) => f.selected) ? '전체 해제' : '전체 선택',
-                  ),
                 ),
               ],
             ),
+            const SizedBox(height: 4),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 200),
+              constraints: const BoxConstraints(maxHeight: 220),
               child: ListView.builder(
                 shrinkWrap: true,
                 itemCount: _files.length,
                 itemBuilder: (ctx, idx) {
                   final f = _files[idx];
+                  final sharePct = (f.selected && selectedBytes > 0)
+                      ? ' (${(f.size * 100 / selectedBytes).toStringAsFixed(0)}%)'
+                      : '';
+                  final tag = f.isBloat
+                      ? ' · [빌드/의존성]'
+                      : f.isMediaOrBinary
+                          ? ' · [미디어/바이너리]'
+                          : '';
                   return CheckboxListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
@@ -626,12 +701,17 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                           },
                     title: Text(
                       f.path,
-                      style: const TextStyle(fontSize: 13),
+                      style: const TextStyle(fontSize: 12.5),
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      BatchTransferBuilder.formatBytes(f.size),
-                      style: const TextStyle(fontSize: 11),
+                      '${BatchTransferBuilder.formatBytes(f.size)}$sharePct$tag',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: (f.isBloat || f.isMediaOrBinary)
+                            ? cs.tertiary
+                            : cs.onSurfaceVariant,
+                      ),
                     ),
                   );
                 },
@@ -698,7 +778,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               ),
             ),
             const SizedBox(height: 10),
-            const Text('전송 속도 (v0.3.0 초고속 ASCII 버스트)', style: TextStyle(fontSize: 13)),
+            const Text('전송 속도 (v0.4.0 Rollover + Zero-Shift)', style: TextStyle(fontSize: 13)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -743,8 +823,8 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                 Expanded(
                   child: Text(
                     '원본 ${BatchTransferBuilder.formatBytes(plan.originalBytes)} → '
-                    'tar.gz ${BatchTransferBuilder.formatBytes(plan.compressedBytes)} ($pct%) · '
-                    '청크 ${plan.chunks.length}개 · '
+                    '${plan.archiveFormat} ${BatchTransferBuilder.formatBytes(plan.compressedBytes)} ($pct%) · '
+                    '${plan.encodingLabel} · 청크 ${plan.chunks.length}개 · '
                     '예상 ${HangulHidEncoder.formatDurationKo(totalEta)}',
                     style: TextStyle(
                       fontSize: 12.5,

@@ -36,10 +36,13 @@ enum ControlOpcode : uint8_t {
     CTRL_SET_DELAY        = 0x02, // <press_ms:u16_le> <gap_ms:u16_le>
     CTRL_RELEASE_ALL      = 0x03,
     CTRL_PING_STATUS      = 0x04,
-    CTRL_SET_BURST_TIMING = 0x05, // <press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8>
+    CTRL_SET_BURST_TIMING = 0x05, // <press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8> [flags:u8]
     CTRL_REBOOT           = 0xFE,
     CTRL_ENTER_BOOTLOADER = 0xFF,
 };
+
+// Optional flags byte for CTRL_SET_BURST_TIMING (len >= 5; defaults to 0 for older clients)
+constexpr uint8_t BURST_FLAG_ROLLOVER = 0x01; // 1-key rollover pipelining (half USB packets!)
 
 // ---------------------------------------------------------------------------
 // Status Flags & LED Bits
