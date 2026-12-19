@@ -182,14 +182,29 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
     });
 
     try {
-      final ok = await _ctrl.sendAsciiScript(
-        plan.fullScript,
-        pressMs: _speed.pressMs,
-        gapMs: _speed.gapMs,
-        enterGapMs: _speed.enterGapMs,
-        ensureEnglish: true,
-        waitUntilIdle: false, // Return immediately once spooled to dongle RAM!
-      );
+      final bool ok;
+      if (plan.autonomousSetupCommand != null &&
+          plan.autonomousBurstPayload != null) {
+        ok = await _ctrl.sendTwoStageAsciiScript(
+          stage1Command: plan.autonomousSetupCommand!,
+          stageDelayMs: plan.autonomousDelayMs,
+          stage2BurstPayload: plan.autonomousBurstPayload!,
+          burstPressMs: _speed.pressMs,
+          burstGapMs: _speed.gapMs,
+          burstEnterGapMs: _speed.enterGapMs,
+          ensureEnglish: true,
+          waitUntilIdle: false, // Return immediately once spooled to dongle RAM!
+        );
+      } else {
+        ok = await _ctrl.sendAsciiScript(
+          plan.fullScript,
+          pressMs: _speed.pressMs,
+          gapMs: _speed.gapMs,
+          enterGapMs: _speed.enterGapMs,
+          ensureEnglish: true,
+          waitUntilIdle: false, // Return immediately once spooled to dongle RAM!
+        );
+      }
 
       if (!ok) {
         setState(() {
@@ -216,6 +231,14 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   }
 
   Duration _estimateTotalPlanDuration(BatchPlan plan) {
+    if (plan.autonomousSetupCommand != null &&
+        plan.autonomousBurstPayload != null) {
+      final stage1Ms = plan.autonomousSetupCommand!.length * 26 +
+          plan.autonomousDelayMs;
+      final stage2Ms =
+          _estimateScriptDuration(plan.autonomousBurstPayload!).inMilliseconds;
+      return Duration(milliseconds: stage1Ms + stage2Ms);
+    }
     var totalMs = _estimateScriptDuration(plan.initCommand).inMilliseconds +
         _estimateScriptDuration(plan.finalizeCommand).inMilliseconds +
         600; // pause between init / chunks / finalize
@@ -288,13 +311,26 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               '청크 ${chunk.index}/${plan.chunks.length} 전송 중 (${chunk.fileName})...';
         });
 
-        final ok = await _ctrl.sendAsciiScript(
-          chunk.command,
-          pressMs: _speed.pressMs,
-          gapMs: _speed.gapMs,
-          enterGapMs: _speed.enterGapMs,
-          ensureEnglish: false, // already English from init
-        );
+        final bool ok;
+        if (chunk.popupSetupCommand != null && chunk.popupPayload != null) {
+          ok = await _ctrl.sendTwoStageAsciiScript(
+            stage1Command: chunk.popupSetupCommand!,
+            stageDelayMs: chunk.popupDelayMs,
+            stage2BurstPayload: chunk.popupPayload!,
+            burstPressMs: _speed.pressMs,
+            burstGapMs: _speed.gapMs,
+            burstEnterGapMs: _speed.enterGapMs,
+            ensureEnglish: false, // already English from init
+          );
+        } else {
+          ok = await _ctrl.sendAsciiScript(
+            chunk.command,
+            pressMs: _speed.pressMs,
+            gapMs: _speed.gapMs,
+            enterGapMs: _speed.enterGapMs,
+            ensureEnglish: false, // already English from init
+          );
+        }
 
         if (!ok) {
           setState(() {
@@ -345,13 +381,26 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
       _batchStatus = '청크 #${chunk.index} 단독 재전송 중...';
     });
     try {
-      final ok = await _ctrl.sendAsciiScript(
-        chunk.command,
-        pressMs: _speed.pressMs,
-        gapMs: _speed.gapMs,
-        enterGapMs: _speed.enterGapMs,
-        ensureEnglish: true,
-      );
+      final bool ok;
+      if (chunk.popupSetupCommand != null && chunk.popupPayload != null) {
+        ok = await _ctrl.sendTwoStageAsciiScript(
+          stage1Command: chunk.popupSetupCommand!,
+          stageDelayMs: chunk.popupDelayMs,
+          stage2BurstPayload: chunk.popupPayload!,
+          burstPressMs: _speed.pressMs,
+          burstGapMs: _speed.gapMs,
+          burstEnterGapMs: _speed.enterGapMs,
+          ensureEnglish: true,
+        );
+      } else {
+        ok = await _ctrl.sendAsciiScript(
+          chunk.command,
+          pressMs: _speed.pressMs,
+          gapMs: _speed.gapMs,
+          enterGapMs: _speed.enterGapMs,
+          ensureEnglish: true,
+        );
+      }
       setState(() {
         chunk.state = ok ? BatchChunkState.done : BatchChunkState.failed;
         _batchStatus =

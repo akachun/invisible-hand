@@ -985,6 +985,223 @@ class DongleController extends ChangeNotifier {
     }
   }
 
+  /// Two-stage autonomous transfer for Windows PowerShell WinForms TextBox mode:
+  /// - Stage 1 (`HID_CMD` Priority 1, rock-solid 10/12ms): types the short WinForms
+  ///   popup command into PowerShell + presses Enter + executes `OP_DELAY(stageDelayMs)`
+  ///   while the native Win32 TextBox pops up and grabs focus.
+  /// - Stage 2 (`ASCII_BURST` Priority 2, 64KB spool): blasts the entire Base64 payload
+  ///   straight into the native Win32 TextBox (zero ConPTY/PSReadLine!) + final Enter.
+  /// Because ESP32-S3 drains Priority 1 (`queue_`) strictly before Priority 2 (`burstBuf_`),
+  /// both stages load into dongle RAM in ~3 seconds and execute 100% autonomously!
+  Future<bool> sendTwoStageAsciiScript({
+    required String stage1Command,
+    required int stageDelayMs,
+    required String stage2BurstPayload,
+    required int burstPressMs,
+    required int burstGapMs,
+    required int burstEnterGapMs,
+    int stage1PressMs = 10,
+    int stage1GapMs = 12,
+    bool ensureEnglish = true,
+    bool waitUntilIdle = true,
+  }) async {
+    if (!isConnected || _hidCmdChar == null) {
+      _lastError = '먼저 InvisibleHand 동글을 연결해 주세요.';
+      notifyListeners();
+      return false;
+    }
+
+    _lastError = null;
+    _abortFlag = false;
+    _isSending = true;
+    _sendProgress = 0.0;
+    notifyListeners();
+
+    await _setWakelock(true);
+    try {
+      // Configure Stage-1 HID_CMD safe speed & Stage-2 ASCII_BURST turbo speed
+      if (_controlChar != null) {
+        await _controlChar!.write(
+          IhProtocol.buildSetDelayControl(
+            stage1PressMs.clamp(5, 200),
+            stage1GapMs.clamp(5, 500),
+          ),
+          withoutResponse: false,
+        );
+        if (_asciiBurstChar != null) {
+          await _controlChar!.write(
+            IhProtocol.buildSetBurstTimingControl(
+              burstPressMs,
+              burstGapMs,
+              burstEnterGapMs,
+            ),
+            withoutResponse: false,
+          );
+        }
+      }
+
+      // Encode Stage-1 command + popup startup delay onto Priority-1 HID_CMD queue
+      final encoded1 = HangulHidEncoder.encodeText(
+        stage1Command,
+        initialIme: ensureEnglish ? _initialIme : ImeMode.english,
+        imeSwitchKey: _imeSwitchKey,
+        pressMs: stage1PressMs,
+        gapMs: stage1GapMs,
+        imeGapMs: _imeGapMs,
+        enterGapMs: 60,
+        ensureCapsOff: _ensureCapsOff,
+        restoreInitialIme: false,
+      );
+      final stage1Ops = <EncodedHidOp>[
+        ...encoded1.ops,
+        EncodedHidOp.delay(stageDelayMs.clamp(500, 5000)),
+      ];
+
+      final stage2Bytes = utf8.encode(stage2BurstPayload.replaceAll('\r', ''));
+      final totalUnits = stage1Ops.length + stage2Bytes.length;
+      _totalJobOps = totalUnits;
+      _sentJobOps = 0;
+      _avgMsPerOp = (2.0 + burstPressMs + burstGapMs);
+      notifyListeners();
+
+      final maxPayload = (_negotiatedMtu - 3).clamp(20, 200);
+      final stage1Chunks = HangulHidEncoder.packIntoChunks(
+        stage1Ops,
+        maxPayloadBytes: maxPayload,
+        maxOpsPerChunk: 40,
+      );
+
+      var sentUnits = 0;
+      for (final chunk in stage1Chunks) {
+        if (_abortFlag || !isConnected) return false;
+
+        var waitTicks = 0;
+        while (!_abortFlag &&
+            isConnected &&
+            _status.queueFree < chunk.opCount + 64) {
+          if (waitTicks % 4 == 0 && _controlChar != null) {
+            try {
+              await _controlChar!.write(
+                IhProtocol.buildPingStatusControl(),
+                withoutResponse: false,
+              );
+            } catch (_) {}
+          }
+          await Future.delayed(const Duration(milliseconds: 100));
+          waitTicks++;
+        }
+        if (_abortFlag || !isConnected) return false;
+
+        await _hidCmdChar!.write(chunk.payload, withoutResponse: false);
+        sentUnits += chunk.opCount;
+        _sentJobOps = sentUnits;
+        _sendProgress =
+            totalUnits > 0 ? (sentUnits / totalUnits).clamp(0.0, 1.0) : 1.0;
+        notifyListeners();
+      }
+
+      if (_asciiBurstChar != null) {
+        // Stage 2: Load entire Base64 payload into Priority-2 64KB ASCII_BURST spool
+        final maxBurstChunk = (_negotiatedMtu - 3).clamp(20, 220);
+        var offset = 0;
+        while (offset < stage2Bytes.length) {
+          if (_abortFlag || !isConnected) return false;
+
+          final end = (offset + maxBurstChunk > stage2Bytes.length)
+              ? stage2Bytes.length
+              : offset + maxBurstChunk;
+          final slice = stage2Bytes.sublist(offset, end);
+
+          var waitTicks = 0;
+          while (!_abortFlag &&
+              isConnected &&
+              _status.burstFree < slice.length + 1024) {
+            if (waitTicks % 4 == 0 && _controlChar != null) {
+              try {
+                await _controlChar!.write(
+                  IhProtocol.buildPingStatusControl(),
+                  withoutResponse: false,
+                );
+              } catch (_) {}
+            }
+            await Future.delayed(const Duration(milliseconds: 100));
+            waitTicks++;
+          }
+          if (_abortFlag || !isConnected) return false;
+
+          await _asciiBurstChar!.write(slice, withoutResponse: false);
+          offset = end;
+          sentUnits += slice.length;
+          _sentJobOps = sentUnits;
+          _sendProgress =
+              totalUnits > 0 ? (sentUnits / totalUnits).clamp(0.0, 1.0) : 1.0;
+          notifyListeners();
+        }
+      } else {
+        // Legacy v1 fallback without ASCII_BURST
+        final encoded2 = HangulHidEncoder.encodeText(
+          stage2BurstPayload,
+          initialIme: ImeMode.english,
+          imeSwitchKey: _imeSwitchKey,
+          pressMs: burstPressMs.clamp(5, 200),
+          gapMs: burstGapMs.clamp(5, 500),
+          imeGapMs: _imeGapMs,
+          enterGapMs: burstEnterGapMs,
+          ensureCapsOff: false,
+          restoreInitialIme: false,
+        );
+        final stage2Chunks = HangulHidEncoder.packIntoChunks(
+          encoded2.ops,
+          maxPayloadBytes: maxPayload,
+          maxOpsPerChunk: 40,
+        );
+        for (final chunk in stage2Chunks) {
+          if (_abortFlag || !isConnected) return false;
+          var waitTicks = 0;
+          while (!_abortFlag &&
+              isConnected &&
+              _status.queueFree < chunk.opCount + 64) {
+            if (waitTicks % 5 == 0 && _controlChar != null) {
+              try {
+                await _controlChar!.write(
+                  IhProtocol.buildPingStatusControl(),
+                  withoutResponse: false,
+                );
+              } catch (_) {}
+            }
+            await Future.delayed(const Duration(milliseconds: 100));
+            waitTicks++;
+          }
+          if (_abortFlag || !isConnected) return false;
+          await _hidCmdChar!.write(chunk.payload, withoutResponse: false);
+          sentUnits += chunk.opCount;
+          _sentJobOps = sentUnits;
+          _sendProgress =
+              totalUnits > 0 ? (sentUnits / totalUnits).clamp(0.0, 1.0) : 1.0;
+          notifyListeners();
+          await Future.delayed(const Duration(milliseconds: 25));
+        }
+      }
+
+      if (waitUntilIdle && !_abortFlag && isConnected) {
+        await Future.delayed(const Duration(milliseconds: 120));
+        final idleOk = await waitForDongleIdle();
+        if (!idleOk) return false;
+      }
+      return !_abortFlag && isConnected;
+    } catch (e) {
+      _lastError = '2단계 배치 전송 오류: $e';
+      return false;
+    } finally {
+      _isSending = false;
+      if (waitUntilIdle) {
+        await _syncDefaultDelaysToDongle();
+      }
+      await _setWakelock(false);
+      notifyListeners();
+    }
+  }
+
   /// Encodes [text] (Korean + English + punctuation) and streams it to the dongle
   /// with queue flow control.
   Future<void> sendText(String text) async {

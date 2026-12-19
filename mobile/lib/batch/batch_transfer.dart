@@ -100,6 +100,9 @@ class BatchChunk {
     required this.fileName,
     required this.base64Slice,
     required this.command,
+    this.popupSetupCommand,
+    this.popupPayload,
+    this.popupDelayMs = 1800,
     this.state = BatchChunkState.pending,
   });
 
@@ -108,6 +111,12 @@ class BatchChunk {
   final String fileName;
   final String base64Slice;
   final String command;
+
+  /// Optional Stage-1 setup command (Windows PowerShell WinForms TextBox popup)
+  /// paired with [popupPayload] streamed via ASCII_BURST after [popupDelayMs].
+  final String? popupSetupCommand;
+  final String? popupPayload;
+  final int popupDelayMs;
   BatchChunkState state;
 }
 
@@ -123,6 +132,9 @@ class BatchPlan {
     required this.initCommand,
     required this.chunks,
     required this.finalizeCommand,
+    this.autonomousSetupCommand,
+    this.autonomousBurstPayload,
+    this.autonomousDelayMs = 2500,
   });
 
   final BatchShell shell;
@@ -138,12 +150,21 @@ class BatchPlan {
   final List<BatchChunk> chunks;
   final String finalizeCommand;
 
+  /// Optional 1-shot two-stage autonomous command (Windows PowerShell WinForms TextBox
+  /// bypasses Windows Terminal ConPTY 4KB input drop completely).
+  final String? autonomousSetupCommand;
+  final String? autonomousBurstPayload;
+  final int autonomousDelayMs;
+
   int get compressedBytes => archiveBytes.length;
 
   double get compressionRatio =>
       originalBytes > 0 ? (compressedBytes / originalBytes) : 1.0;
 
   String get fullScript {
+    if (autonomousSetupCommand != null && autonomousBurstPayload != null) {
+      return '$autonomousSetupCommand# [WinForms TextBox -> ${autonomousBurstPayload!.length} Base64 chars + Enter]\n';
+    }
     final sb = StringBuffer()..write(initCommand);
     for (final c in chunks) {
       sb.write(c.command);
@@ -153,6 +174,9 @@ class BatchPlan {
   }
 
   int get totalCommandChars {
+    if (autonomousSetupCommand != null && autonomousBurstPayload != null) {
+      return autonomousSetupCommand!.length + autonomousBurstPayload!.length;
+    }
     var sum = initCommand.length + finalizeCommand.length;
     for (final c in chunks) {
       sum += c.command.length;
@@ -160,8 +184,11 @@ class BatchPlan {
     return sum;
   }
 
-  /// True when the entire script fits cleanly inside the ESP32-S3's 64KB RAM spool!
-  bool get fitsInDongleSpool => totalCommandChars <= 62000;
+  /// True when the entire burst payload fits cleanly inside the ESP32-S3's 64KB RAM spool!
+  bool get fitsInDongleSpool {
+    final burstLen = autonomousBurstPayload?.length ?? totalCommandChars;
+    return burstLen <= 62000;
+  }
 }
 
 class BatchTransferBuilder {
@@ -326,17 +353,26 @@ class BatchTransferBuilder {
       final slice = b64.substring(offset, end);
       final fileName = '_ih_${chunkIndex.toString().padLeft(3, '0')}.b64';
       final cmd = _buildChunkCommand(shell, fileName, slice);
+      final popupSetup = shell == BatchShell.windowsPowerShell
+          ? _buildPsChunkPopupSetup(fileName)
+          : null;
+      final popupPayload = shell == BatchShell.windowsPowerShell
+          ? _formatPopupBase64Payload(slice)
+          : null;
       chunks.add(
         BatchChunk(
           index: chunkIndex,
           fileName: fileName,
           base64Slice: slice,
           command: cmd,
+          popupSetupCommand: popupSetup,
+          popupPayload: popupPayload,
         ),
       );
       chunkIndex++;
     }
 
+    final isPs = shell == BatchShell.windowsPowerShell;
     return BatchPlan(
       shell: shell,
       outputDir: safeDir,
@@ -348,6 +384,9 @@ class BatchTransferBuilder {
       initCommand: _buildInitCommand(shell),
       chunks: chunks,
       finalizeCommand: _buildFinalizeCommand(shell, safeDir, sha256Hex),
+      autonomousSetupCommand:
+          isPs ? _buildPsAutonomousPopupSetup(safeDir, sha256Hex) : null,
+      autonomousBurstPayload: isPs ? _formatPopupBase64Payload(b64) : null,
     );
   }
 
@@ -397,6 +436,50 @@ class BatchTransferBuilder {
       lines.add(text.substring(i, end));
     }
     return lines;
+  }
+
+  /// Inserts a space every 76 chars so Win32 EDIT word-wrap stays O(1),
+  /// followed by a single Enter (\n) to trigger Form.AcceptButton and close the popup.
+  /// .NET [Convert]::FromBase64String() natively ignores spaces.
+  static String _formatPopupBase64Payload(String b64) {
+    return '${_wrapLines(b64, cols: lineWrapCols).join(' ')}\n';
+  }
+
+  /// Compact 1-line PowerShell WinForms native Win32 TextBox receiver for 1-shot autonomous spool.
+  /// Bypasses Windows Terminal (ConPTY) & PSReadLine completely — identical engine to Notepad!
+  static String _buildPsAutonomousPopupSetup(
+    String outputDir,
+    String sha256Hex,
+  ) {
+    return "Add-Type -AssemblyName System.Windows.Forms;"
+        "\$f=New-Object Windows.Forms.Form;\$f.Text='InvisibleHand';\$f.TopMost=\$true;"
+        "\$t=New-Object Windows.Forms.TextBox;\$t.Multiline=\$true;\$t.MaxLength=2147483647;"
+        "\$t.ScrollBars='Vertical';\$t.AcceptsReturn=\$false;\$t.Dock='Fill';"
+        "\$b=New-Object Windows.Forms.Button;\$b.Text='OK';\$b.Dock='Bottom';\$b.DialogResult='OK';"
+        "\$f.AcceptButton=\$b;\$f.Controls.Add(\$t);\$f.Controls.Add(\$b);\$f.ActiveControl=\$t;"
+        "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
+        "if(\$f.ShowDialog() -eq 'OK'){"
+        "\$p=Join-Path \$PWD '_ih_out.tgz';"
+        "[IO.File]::WriteAllBytes(\$p,[Convert]::FromBase64String(\$t.Text));"
+        "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower();"
+        "if(\$h -eq '$sha256Hex'){"
+        "mkdir -Force '$outputDir'|Out-Null;"
+        "tar -xzf \$p -C '$outputDir';rm \$p;"
+        "echo 'OK_EXTRACTED: $outputDir'"
+        "}else{echo \"HASH_MISMATCH: \$h\"}}\n";
+  }
+
+  /// Compact 1-line PowerShell WinForms TextBox receiver for a single resumable chunk file.
+  static String _buildPsChunkPopupSetup(String fileName) {
+    return "Add-Type -AssemblyName System.Windows.Forms;"
+        "\$f=New-Object Windows.Forms.Form;\$f.Text='IH $fileName';\$f.TopMost=\$true;"
+        "\$t=New-Object Windows.Forms.TextBox;\$t.Multiline=\$true;\$t.MaxLength=2147483647;"
+        "\$t.ScrollBars='Vertical';\$t.AcceptsReturn=\$false;\$t.Dock='Fill';"
+        "\$b=New-Object Windows.Forms.Button;\$b.Text='OK';\$b.Dock='Bottom';\$b.DialogResult='OK';"
+        "\$f.AcceptButton=\$b;\$f.Controls.Add(\$t);\$f.Controls.Add(\$b);\$f.ActiveControl=\$t;"
+        "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
+        "if(\$f.ShowDialog() -eq 'OK'){"
+        "[IO.File]::WriteAllText((Join-Path \$PWD '$fileName'),\$t.Text)}\n";
   }
 
   static String _buildInitCommand(BatchShell shell) {

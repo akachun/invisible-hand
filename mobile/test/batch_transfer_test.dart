@@ -142,10 +142,16 @@ void main() {
 
         switch (shell) {
           case BatchShell.windowsPowerShell:
-            expect(plan.chunks.first.command, contains('[Console]::ReadLine()'));
-            expect(plan.chunks.first.command, contains('IO.StreamWriter'));
-            expect(plan.chunks.first.command, contains('\n---\n'));
-            expect(plan.chunks.first.command, isNot(contains("@'")));
+            expect(plan.autonomousSetupCommand, isNotNull);
+            expect(plan.autonomousSetupCommand, contains('Windows.Forms.TextBox'));
+            expect(plan.autonomousSetupCommand, contains('AcceptsReturn=\$false'));
+            expect(plan.autonomousSetupCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
+            expect(plan.autonomousSetupCommand, contains('tar -xzf \$p'));
+            expect(plan.autonomousSetupCommand, contains(plan.sha256Hex));
+            expect(plan.autonomousBurstPayload, isNotNull);
+            expect(plan.autonomousBurstPayload!.endsWith('\n'), isTrue);
+            expect(plan.chunks.first.popupSetupCommand, contains('Windows.Forms.TextBox'));
+            expect(plan.chunks.first.popupPayload!.endsWith('\n'), isTrue);
             expect(plan.finalizeCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
             expect(plan.finalizeCommand, contains('tar -xzf \$f'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
