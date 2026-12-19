@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../ble/dongle_controller.dart';
 import '../protocol/hangul_encoder.dart';
 import '../protocol/hid_protocol.dart';
+import 'batch_tab.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.controller});
@@ -18,6 +19,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final TextEditingController _textController = TextEditingController();
   bool _showAdvanced = false;
   String _clipboardPreviewText = '';
+  int _tabIndex = 0;
+  bool _dimMode = false;
 
   DongleController get _ctrl => widget.controller;
 
@@ -101,34 +104,159 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final colorScheme = Theme.of(context).colorScheme;
     final busy = _ctrl.isSending || _ctrl.status.queueBusy;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Invisible Hand'),
-        centerTitle: false,
-        actions: [
-          if (_ctrl.isConnected)
-            TextButton.icon(
-              onPressed: _ctrl.disconnect,
-              icon: const Icon(Icons.bluetooth_disabled, size: 18),
-              label: const Text('해제'),
+    return Stack(
+      children: [
+        Scaffold(
+          appBar: AppBar(
+            title: const Text('Invisible Hand'),
+            centerTitle: false,
+            actions: [
+              if (_tabIndex == 1)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ActionChip(
+                    avatar: Icon(
+                      _ctrl.isConnected
+                          ? Icons.bluetooth_connected
+                          : Icons.bluetooth_disabled,
+                      size: 16,
+                      color: _ctrl.isConnected ? Colors.green : colorScheme.outline,
+                    ),
+                    label: Text(
+                      _ctrl.isConnected ? '연결됨' : '미연결',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () => setState(() => _tabIndex = 0),
+                  ),
+                ),
+              if (_ctrl.isConnected && _tabIndex == 0)
+                TextButton.icon(
+                  onPressed: _ctrl.disconnect,
+                  icon: const Icon(Icons.bluetooth_disabled, size: 18),
+                  label: const Text('해제'),
+                ),
+            ],
+          ),
+          body: SafeArea(
+            child: IndexedStack(
+              index: _tabIndex,
+              children: [
+                ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                  children: [
+                    _buildConnectionCard(colorScheme),
+                    const SizedBox(height: 12),
+                    if (_ctrl.lastError != null)
+                      _buildBanner(_ctrl.lastError!, true),
+                    if (_ctrl.infoMessage != null)
+                      _buildBanner(_ctrl.infoMessage!, false),
+                    _buildTypingCard(colorScheme, busy),
+                    const SizedBox(height: 12),
+                    _buildQuickKeysCard(colorScheme),
+                    const SizedBox(height: 12),
+                    _buildSettingsCard(colorScheme),
+                  ],
+                ),
+                BatchTransferTab(
+                  controller: _ctrl,
+                  onEnterDimMode: () => setState(() => _dimMode = true),
+                ),
+              ],
             ),
-        ],
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-          children: [
-            _buildConnectionCard(colorScheme),
-            const SizedBox(height: 12),
-            if (_ctrl.lastError != null) _buildBanner(_ctrl.lastError!, true),
-            if (_ctrl.infoMessage != null)
-              _buildBanner(_ctrl.infoMessage!, false),
-            _buildTypingCard(colorScheme, busy),
-            const SizedBox(height: 12),
-            _buildQuickKeysCard(colorScheme),
-            const SizedBox(height: 12),
-            _buildSettingsCard(colorScheme),
-          ],
+          ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (i) => setState(() => _tabIndex = i),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.keyboard_outlined),
+                selectedIcon: Icon(Icons.keyboard),
+                label: '텍스트 · 클립보드',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.folder_zip_outlined),
+                selectedIcon: Icon(Icons.folder_zip),
+                label: 'ZIP 배치 전송',
+              ),
+            ],
+          ),
+        ),
+        if (_dimMode) _buildOledDimOverlay(busy),
+      ],
+    );
+  }
+
+  Widget _buildOledDimOverlay(bool busy) {
+    final remaining = _ctrl.estimatedRemainingDuration;
+    return Material(
+      color: Colors.black,
+      child: SafeArea(
+        child: InkWell(
+          onDoubleTap: () => setState(() => _dimMode = false),
+          child: SizedBox.expand(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.bedtime_outlined,
+                    color: Colors.white38,
+                    size: 40,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    busy ? 'OLED 절전 전송 모드 (화면 유지 중)' : '전송 완료',
+                    style: const TextStyle(
+                      color: Colors.white60,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (busy) ...[
+                    LinearProgressIndicator(
+                      value: _ctrl.overallTypingProgress,
+                      backgroundColor: Colors.white12,
+                      color: Colors.white54,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      remaining > Duration.zero
+                          ? '남은 시간 ${HangulHidEncoder.formatDurationKo(remaining)} · 대기 ${_ctrl.status.queueUsed}키'
+                          : '타이핑 마무리 중...',
+                      style: const TextStyle(
+                        color: Colors.white38,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 40),
+                  OutlinedButton(
+                    onPressed: () => setState(() => _dimMode = false),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white54,
+                      side: const BorderSide(color: Colors.white24),
+                    ),
+                    child: const Text('일반 화면으로 복귀'),
+                  ),
+                  if (busy) ...[
+                    const SizedBox(height: 16),
+                    TextButton(
+                      onPressed: () async {
+                        await _ctrl.abortTyping();
+                        if (mounted) setState(() => _dimMode = false);
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.redAccent.withValues(alpha: 0.7),
+                      ),
+                      child: const Text('전송 즉시 중단'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -531,14 +659,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               const SizedBox(height: 10),
               LinearProgressIndicator(value: _ctrl.overallTypingProgress),
               const SizedBox(height: 4),
-              Text(
-                remaining > Duration.zero
-                    ? '타이핑 진행 중... 남은 시간 ${HangulHidEncoder.formatDurationKo(remaining)} (동글 대기 ${_ctrl.status.queueUsed}키)'
-                    : '타이핑 마무리 중...',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: cs.onSurfaceVariant,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      remaining > Duration.zero
+                          ? '타이핑 진행 중... 남은 시간 ${HangulHidEncoder.formatDurationKo(remaining)} (동글 대기 ${_ctrl.status.queueUsed}키)'
+                          : '타이핑 마무리 중...',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => setState(() => _dimMode = true),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.dark_mode_outlined, size: 15),
+                    label: const Text('절전 화면', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
             ],
             const SizedBox(height: 10),
@@ -752,6 +894,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 divisions: 75,
                 value: _ctrl.gapMs.toDouble(),
                 onChanged: (v) => _ctrl.setCustomDelays(gapMs: v.round()),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('전송 중 화면 꺼짐 방지 (Wakelock)'),
+                subtitle: const Text('긴 글·배치 전송 중 화면이 잠겨 전송이 중단되는 현상을 방지'),
+                value: _ctrl.keepScreenAwake,
+                onChanged: _ctrl.setKeepScreenAwake,
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

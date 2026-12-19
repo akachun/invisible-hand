@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../protocol/hangul_encoder.dart';
 import '../protocol/hid_protocol.dart';
@@ -69,7 +70,11 @@ class DongleController extends ChangeNotifier {
   bool _isSending = false;
   bool get isSending => _isSending;
 
+  bool _keepScreenAwake = true;
+  bool get keepScreenAwake => _keepScreenAwake;
+
   bool _abortFlag = false;
+  bool get wasAborted => _abortFlag;
   double _sendProgress = 0.0;
   double get sendProgress => _sendProgress;
 
@@ -705,6 +710,7 @@ class DongleController extends ChangeNotifier {
     _sendProgress = 0.0;
     _totalJobOps = 0;
     _sentJobOps = 0;
+    await _setWakelock(false);
     notifyListeners();
 
     if (_controlChar != null && _phase == ConnectionPhase.connected) {
@@ -717,6 +723,160 @@ class DongleController extends ChangeNotifier {
       } catch (e) {
         _lastError = '중단 명령 실패: $e';
       }
+      notifyListeners();
+    }
+  }
+
+  Future<void> _setWakelock(bool enable) async {
+    if (!_keepScreenAwake && enable) return;
+    try {
+      await WakelockPlus.toggle(enable: enable);
+    } catch (_) {
+      // Ignore in widget tests / unsupported platforms
+    }
+  }
+
+  Future<void> setKeepScreenAwake(bool value) async {
+    _keepScreenAwake = value;
+    if (!value) {
+      await _setWakelock(false);
+    }
+    notifyListeners();
+  }
+
+  /// Waits until the ESP32-S3 dongle drains its typing queue (or abort/disconnect).
+  Future<bool> waitForDongleIdle({
+    Duration timeout = const Duration(minutes: 10),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    var ticks = 0;
+    while (!_abortFlag && isConnected && DateTime.now().isBefore(deadline)) {
+      if (!_status.queueBusy && _status.queueUsed == 0) {
+        return true;
+      }
+      if (ticks % 4 == 0 && _controlChar != null) {
+        try {
+          await _controlChar!.write(
+            IhProtocol.buildPingStatusControl(),
+            withoutResponse: false,
+          );
+        } catch (_) {}
+      }
+      await Future.delayed(const Duration(milliseconds: 150));
+      ticks++;
+    }
+    return !_abortFlag && isConnected;
+  }
+
+  /// Streams a pure ASCII script (e.g. Base64 batch terminal command) using custom
+  /// speed timings without overwriting the user's normal clipboard delay settings.
+  /// Returns `true` if all chunks finished typing cleanly on the dongle.
+  Future<bool> sendAsciiScript(
+    String script, {
+    required int pressMs,
+    required int gapMs,
+    required int enterGapMs,
+    bool ensureEnglish = true,
+    bool waitUntilIdle = true,
+  }) async {
+    if (!isConnected || _hidCmdChar == null) {
+      _lastError = '먼저 InvisibleHand 동글을 연결해 주세요.';
+      notifyListeners();
+      return false;
+    }
+    if (script.isEmpty) return true;
+
+    _lastError = null;
+    _abortFlag = false;
+    _isSending = true;
+    _sendProgress = 0.0;
+    notifyListeners();
+
+    await _setWakelock(true);
+    try {
+      // Temporarily apply batch speed profile on the dongle
+      if (_controlChar != null) {
+        await _controlChar!.write(
+          IhProtocol.buildSetDelayControl(pressMs, gapMs),
+          withoutResponse: false,
+        );
+      }
+
+      final encoded = HangulHidEncoder.encodeText(
+        script,
+        initialIme: ensureEnglish ? _initialIme : ImeMode.english,
+        imeSwitchKey: _imeSwitchKey,
+        pressMs: pressMs,
+        gapMs: gapMs,
+        imeGapMs: _imeGapMs,
+        enterGapMs: enterGapMs,
+        ensureCapsOff: _ensureCapsOff,
+        restoreInitialIme: ensureEnglish ? _restoreInitialIme : false,
+      );
+
+      if (encoded.ops.isEmpty) return true;
+
+      final maxPayload = (_negotiatedMtu - 3).clamp(20, 200);
+      final chunks = HangulHidEncoder.packIntoChunks(
+        encoded.ops,
+        maxPayloadBytes: maxPayload,
+        maxOpsPerChunk: 40,
+      );
+
+      var sentOps = 0;
+      final totalOps = encoded.ops.length;
+      _totalJobOps = totalOps;
+      _sentJobOps = 0;
+      _avgMsPerOp = totalOps > 0
+          ? (encoded.estimatedDuration.inMilliseconds / totalOps)
+          : (pressMs + gapMs + 2).toDouble();
+      notifyListeners();
+
+      for (final chunk in chunks) {
+        if (_abortFlag || !isConnected) return false;
+
+        var waitTicks = 0;
+        while (!_abortFlag &&
+            isConnected &&
+            _status.queueFree < chunk.opCount + 64) {
+          if (waitTicks % 5 == 0 && _controlChar != null) {
+            try {
+              await _controlChar!.write(
+                IhProtocol.buildPingStatusControl(),
+                withoutResponse: false,
+              );
+            } catch (_) {}
+          }
+          await Future.delayed(const Duration(milliseconds: 100));
+          waitTicks++;
+        }
+        if (_abortFlag || !isConnected) return false;
+
+        await _hidCmdChar!.write(chunk.payload, withoutResponse: false);
+        sentOps += chunk.opCount;
+        _sentJobOps = sentOps;
+        _sendProgress = (sentOps / totalOps).clamp(0.0, 1.0);
+        notifyListeners();
+
+        await Future.delayed(const Duration(milliseconds: 25));
+      }
+
+      if (waitUntilIdle && !_abortFlag && isConnected) {
+        // Give dongle a tiny head-start to report queueBusy before polling idle
+        await Future.delayed(const Duration(milliseconds: 120));
+        final idleOk = await waitForDongleIdle();
+        if (!idleOk) return false;
+      }
+
+      return !_abortFlag && isConnected;
+    } catch (e) {
+      _lastError = '배치 전송 오류: $e';
+      return false;
+    } finally {
+      _isSending = false;
+      // Restore user's normal clipboard typing delays on the dongle
+      await _syncDefaultDelaysToDongle();
+      await _setWakelock(false);
       notifyListeners();
     }
   }
@@ -738,6 +898,7 @@ class DongleController extends ChangeNotifier {
     _sendProgress = 0.0;
     notifyListeners();
 
+    await _setWakelock(true);
     try {
       await _syncDefaultDelaysToDongle();
 
@@ -823,6 +984,7 @@ class DongleController extends ChangeNotifier {
       _lastError = '전송 오류: $e';
     } finally {
       _isSending = false;
+      await _setWakelock(false);
       notifyListeners();
     }
   }

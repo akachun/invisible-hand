@@ -1,0 +1,816 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../batch/batch_transfer.dart';
+import '../ble/dongle_controller.dart';
+import '../protocol/hangul_encoder.dart';
+import '../protocol/hid_protocol.dart';
+
+class BatchTransferTab extends StatefulWidget {
+  const BatchTransferTab({
+    super.key,
+    required this.controller,
+    required this.onEnterDimMode,
+  });
+
+  final DongleController controller;
+  final VoidCallback onEnterDimMode;
+
+  @override
+  State<BatchTransferTab> createState() => _BatchTransferTabState();
+}
+
+class _BatchTransferTabState extends State<BatchTransferTab> {
+  final TextEditingController _dirController = TextEditingController(
+    text: BatchTransferBuilder.defaultOutputDirName(),
+  );
+
+  List<BatchFileItem> _files = [];
+  BatchPlan? _plan;
+  BatchShell _shell = BatchShell.windowsPowerShell;
+  BatchSpeedProfile _speed = BatchSpeedProfile.turbo;
+  int _chunkSizeChars = BatchTransferBuilder.defaultChunkBase64Chars;
+
+  bool _runningBatch = false;
+  bool _initSent = false;
+  bool _finalized = false;
+  String? _batchStatus;
+  String? _batchError;
+  bool _showCommandPreview = false;
+
+  DongleController get _ctrl => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _shell = _ctrl.targetOs == TargetOs.macos
+        ? BatchShell.macosTerminal
+        : BatchShell.windowsPowerShell;
+    _ctrl.addListener(_onCtrlChanged);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.removeListener(_onCtrlChanged);
+    _dirController.dispose();
+    super.dispose();
+  }
+
+  void _onCtrlChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickZipFile() async {
+    _batchError = null;
+    _batchStatus = null;
+    try {
+      final picked = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['zip'],
+      );
+      if (picked == null) return;
+
+      final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        setState(() => _batchError = 'ZIP 파일을 읽을 수 없습니다.');
+        return;
+      }
+
+      final items = BatchTransferBuilder.inspectZipBytes(bytes);
+      if (items.isEmpty) {
+        setState(() => _batchError = 'ZIP 내부에 유효한 파일이 없습니다.');
+        return;
+      }
+
+      _files = items;
+      _dirController.text = BatchTransferBuilder.defaultOutputDirName();
+      _rebuildPlan();
+    } catch (e) {
+      setState(() => _batchError = 'ZIP 열기 실패: $e');
+    }
+  }
+
+  Future<void> _pickMultipleFiles() async {
+    _batchError = null;
+    _batchStatus = null;
+    try {
+      final pickedFiles = await FilePicker.pickFiles();
+      if (pickedFiles.isEmpty) return;
+
+      final items = <BatchFileItem>[];
+      final usedNames = <String>{};
+      for (final f in pickedFiles) {
+        final bytes = await f.readAsBytes();
+        var name = BatchTransferBuilder.sanitizePath(f.name) ?? 'file.bin';
+        if (!usedNames.add(name)) {
+          name = '${usedNames.length}_$name';
+        }
+        items.add(BatchFileItem(path: name, bytes: bytes));
+      }
+
+      if (items.isEmpty) {
+        setState(() => _batchError = '선택한 파일을 읽을 수 없습니다.');
+        return;
+      }
+
+      _files = items;
+      _dirController.text = BatchTransferBuilder.defaultOutputDirName();
+      _rebuildPlan();
+    } catch (e) {
+      setState(() => _batchError = '파일 선택 실패: $e');
+    }
+  }
+
+  void _rebuildPlan() {
+    _initSent = false;
+    _finalized = false;
+    _batchError = null;
+    _batchStatus = null;
+
+    if (_files.where((f) => f.selected).isEmpty) {
+      setState(() => _plan = null);
+      return;
+    }
+
+    try {
+      final plan = BatchTransferBuilder.buildPlan(
+        files: _files,
+        shell: _shell,
+        outputDir: _dirController.text,
+        chunkBase64Chars: _chunkSizeChars,
+      );
+      setState(() => _plan = plan);
+    } catch (e) {
+      setState(() {
+        _plan = null;
+        _batchError = '배치 생성 오류: $e';
+      });
+    }
+  }
+
+  Duration _estimateScriptDuration(String script) {
+    final res = HangulHidEncoder.encodeText(
+      script,
+      initialIme: ImeMode.english,
+      imeSwitchKey: _ctrl.imeSwitchKey,
+      pressMs: _speed.pressMs,
+      gapMs: _speed.gapMs,
+      imeGapMs: _ctrl.imeGapMs,
+      enterGapMs: _speed.enterGapMs,
+    );
+    return res.estimatedDuration;
+  }
+
+  Duration _estimateTotalPlanDuration(BatchPlan plan) {
+    var totalMs = _estimateScriptDuration(plan.initCommand).inMilliseconds +
+        _estimateScriptDuration(plan.finalizeCommand).inMilliseconds +
+        600; // pause between init / chunks / finalize
+    for (final c in plan.chunks) {
+      totalMs += _estimateScriptDuration(c.command).inMilliseconds + 350;
+    }
+    return Duration(milliseconds: totalMs);
+  }
+
+  Duration _estimateRemainingPlanDuration(BatchPlan plan) {
+    var totalMs = 0;
+    if (!_initSent) {
+      totalMs += _estimateScriptDuration(plan.initCommand).inMilliseconds + 300;
+    }
+    for (final c in plan.chunks) {
+      if (c.state != BatchChunkState.done) {
+        totalMs += _estimateScriptDuration(c.command).inMilliseconds + 350;
+      }
+    }
+    if (!_finalized) {
+      totalMs +=
+          _estimateScriptDuration(plan.finalizeCommand).inMilliseconds + 300;
+    }
+    return Duration(milliseconds: totalMs);
+  }
+
+  Future<void> _runBatch({required bool resumeOnly}) async {
+    final plan = _plan;
+    if (plan == null || !_ctrl.isConnected || _runningBatch) return;
+
+    setState(() {
+      _runningBatch = true;
+      _batchError = null;
+      _batchStatus = '배치 전송 준비 중...';
+      if (!resumeOnly) {
+        _initSent = false;
+        _finalized = false;
+        for (final c in plan.chunks) {
+          c.state = BatchChunkState.pending;
+        }
+      }
+    });
+
+    try {
+      // 1) Init (only on fresh run or if not yet sent)
+      if (!_initSent) {
+        setState(() => _batchStatus = '임시 파일 정리 명령 전송 중...');
+        final ok = await _ctrl.sendAsciiScript(
+          plan.initCommand,
+          pressMs: _speed.pressMs,
+          gapMs: _speed.gapMs,
+          enterGapMs: _speed.enterGapMs,
+          ensureEnglish: true,
+        );
+        if (!ok) {
+          setState(() => _batchError = '초기화 단계에서 중단되었습니다.');
+          return;
+        }
+        _initSent = true;
+        await Future.delayed(const Duration(milliseconds: 300));
+      }
+
+      // 2) Chunks
+      for (final chunk in plan.chunks) {
+        if (resumeOnly && chunk.state == BatchChunkState.done) continue;
+
+        setState(() {
+          chunk.state = BatchChunkState.sending;
+          _batchStatus =
+              '청크 ${chunk.index}/${plan.chunks.length} 전송 중 (${chunk.fileName})...';
+        });
+
+        final ok = await _ctrl.sendAsciiScript(
+          chunk.command,
+          pressMs: _speed.pressMs,
+          gapMs: _speed.gapMs,
+          enterGapMs: _speed.enterGapMs,
+          ensureEnglish: false, // already English from init
+        );
+
+        if (!ok) {
+          setState(() {
+            chunk.state = BatchChunkState.failed;
+            _batchError =
+                '청크 #${chunk.index}에서 중단되었습니다. "이어서 전송"으로 #${chunk.index}부터 재개할 수 있습니다.';
+          });
+          return;
+        }
+
+        setState(() => chunk.state = BatchChunkState.done);
+        await Future.delayed(const Duration(milliseconds: 350));
+      }
+
+      // 3) Finalize (merge + base64 decode + SHA-256 verify + UTF-8 extract + cleanup)
+      setState(() => _batchStatus = 'SHA-256 검증 및 압축 해제 명령 전송 중...');
+      final finOk = await _ctrl.sendAsciiScript(
+        plan.finalizeCommand,
+        pressMs: _speed.pressMs,
+        gapMs: _speed.gapMs,
+        enterGapMs: _speed.enterGapMs,
+        ensureEnglish: false,
+      );
+
+      if (!finOk) {
+        setState(() => _batchError = '마무리 명령 전송이 중단되었습니다. "압축 해제만 재실행"을 눌러주세요.');
+        return;
+      }
+
+      setState(() {
+        _finalized = true;
+        _batchStatus =
+            '전송 완료! PC 터미널에서 "OK_EXTRACTED: ${plan.outputDir}" 메시지를 확인하세요.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _runningBatch = false);
+      }
+    }
+  }
+
+  Future<void> _resendSingleChunk(BatchChunk chunk) async {
+    if (!_ctrl.isConnected || _runningBatch) return;
+    setState(() {
+      _runningBatch = true;
+      _batchError = null;
+      chunk.state = BatchChunkState.sending;
+      _batchStatus = '청크 #${chunk.index} 단독 재전송 중...';
+    });
+    try {
+      final ok = await _ctrl.sendAsciiScript(
+        chunk.command,
+        pressMs: _speed.pressMs,
+        gapMs: _speed.gapMs,
+        enterGapMs: _speed.enterGapMs,
+        ensureEnglish: true,
+      );
+      setState(() {
+        chunk.state = ok ? BatchChunkState.done : BatchChunkState.failed;
+        _batchStatus =
+            ok ? '청크 #${chunk.index} 재전송 완료!' : null;
+        if (!ok) _batchError = '청크 #${chunk.index} 재전송 실패';
+      });
+    } finally {
+      if (mounted) setState(() => _runningBatch = false);
+    }
+  }
+
+  Future<void> _runFinalizeOnly() async {
+    final plan = _plan;
+    if (plan == null || !_ctrl.isConnected || _runningBatch) return;
+    setState(() {
+      _runningBatch = true;
+      _batchError = null;
+      _batchStatus = 'SHA-256 검증 및 압축 해제 명령 재실행 중...';
+    });
+    try {
+      final ok = await _ctrl.sendAsciiScript(
+        plan.finalizeCommand,
+        pressMs: _speed.pressMs,
+        gapMs: _speed.gapMs,
+        enterGapMs: _speed.enterGapMs,
+        ensureEnglish: true,
+      );
+      setState(() {
+        _finalized = ok;
+        _batchStatus = ok
+            ? '검증 및 압축 해제 명령 완료! (폴더: ${plan.outputDir})'
+            : null;
+        if (!ok) _batchError = '마무리 명령 전송이 중단되었습니다.';
+      });
+    } finally {
+      if (mounted) setState(() => _runningBatch = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final plan = _plan;
+    final doneChunks =
+        plan?.chunks.where((c) => c.state == BatchChunkState.done).length ?? 0;
+    final hasPartialProgress =
+        plan != null && (doneChunks > 0 || _initSent) && !_finalized;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      children: [
+        _buildGuideCard(cs),
+        const SizedBox(height: 12),
+        _buildPickerCard(cs),
+        if (_batchError != null) ...[
+          const SizedBox(height: 12),
+          _banner(_batchError!, true, cs),
+        ],
+        if (_batchStatus != null) ...[
+          const SizedBox(height: 12),
+          _banner(_batchStatus!, false, cs),
+        ],
+        if (_files.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _buildFilesCard(cs),
+        ],
+        if (plan != null) ...[
+          const SizedBox(height: 12),
+          _buildShellAndSpeedCard(cs, plan),
+          const SizedBox(height: 12),
+          _buildExecutionCard(cs, plan, doneChunks, hasPartialProgress),
+        ],
+      ],
+    );
+  }
+
+  Widget _banner(String msg, bool isError, ColorScheme cs) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: isError ? cs.errorContainer : cs.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isError ? Icons.error_outline : Icons.info_outline,
+            size: 18,
+            color: isError ? cs.onErrorContainer : cs.onSecondaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              msg,
+              style: TextStyle(
+                fontSize: 13,
+                color: isError ? cs.onErrorContainer : cs.onSecondaryContainer,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGuideCard(ColorScheme cs) {
+    return Card(
+      elevation: 0,
+      color: cs.primaryContainer.withValues(alpha: 0.45),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.terminal, color: cs.primary, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'ZIP 또는 여러 파일을 최대 압축 → Base64 순수 ASCII로 변환해 PC 터미널에서 일괄 생성합니다. '
+                '전송 전 PC에서 대상 폴더의 터미널(PowerShell / CMD / Terminal)에 커서를 두세요.',
+                style: TextStyle(fontSize: 12.5, color: cs.onSurface),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPickerCard(ColorScheme cs) {
+    return Card(
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              '1. 전송할 파일 선택',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _runningBatch ? null : _pickZipFile,
+                    icon: const Icon(Icons.folder_zip_outlined),
+                    label: const Text('ZIP 파일 열기'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _runningBatch ? null : _pickMultipleFiles,
+                    icon: const Icon(Icons.file_copy_outlined),
+                    label: const Text('파일 여러 개 선택'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilesCard(ColorScheme cs) {
+    final selectedCount = _files.where((f) => f.selected).length;
+    return Card(
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '포함된 파일 ($selectedCount / ${_files.length}개 선택)',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _runningBatch
+                      ? null
+                      : () {
+                          final allSelected =
+                              _files.every((f) => f.selected);
+                          for (final f in _files) {
+                            f.selected = !allSelected;
+                          }
+                          _rebuildPlan();
+                        },
+                  child: Text(
+                    _files.every((f) => f.selected) ? '전체 해제' : '전체 선택',
+                  ),
+                ),
+              ],
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _files.length,
+                itemBuilder: (ctx, idx) {
+                  final f = _files[idx];
+                  return CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: f.selected,
+                    onChanged: _runningBatch
+                        ? null
+                        : (v) {
+                            f.selected = v ?? false;
+                            _rebuildPlan();
+                          },
+                    title: Text(
+                      f.path,
+                      style: const TextStyle(fontSize: 13),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      BatchTransferBuilder.formatBytes(f.size),
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShellAndSpeedCard(ColorScheme cs, BatchPlan plan) {
+    final totalEta = _estimateTotalPlanDuration(plan);
+    final pct = (plan.compressionRatio * 100).toStringAsFixed(0);
+
+    return Card(
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '2. 대상 터미널 & 압축/속도 설정',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<BatchShell>(
+              key: ValueKey(_shell),
+              initialValue: _shell,
+              decoration: const InputDecoration(
+                labelText: '대상 PC 터미널 종류',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              items: BatchShell.values
+                  .map(
+                    (s) => DropdownMenuItem(
+                      value: s,
+                      child: Text('${s.label} — ${s.subtitle}',
+                          style: const TextStyle(fontSize: 13)),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _runningBatch
+                  ? null
+                  : (v) {
+                      if (v != null) {
+                        _shell = v;
+                        _rebuildPlan();
+                      }
+                    },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _dirController,
+              enabled: !_runningBatch,
+              onChanged: (_) => _rebuildPlan(),
+              decoration: const InputDecoration(
+                labelText: 'PC에 생성될 폴더명 (영문/숫자)',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text('전송 속도 (순수 ASCII Base64)', style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: BatchSpeedProfile.presets.map((p) {
+                return ChoiceChip(
+                  label: Text('${p.name} (${p.pressMs}/${p.gapMs}ms)'),
+                  selected: _speed == p,
+                  onSelected: _runningBatch
+                      ? null
+                      : (_) => setState(() => _speed = p),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            const Text('청크 분할 단위 (이어받기 단위)', style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: [
+                (label: '작게 (1.5KB)', size: 1520),
+                (label: '보통 (3KB)', size: 3040),
+                (label: '크게 (6KB)', size: 6080),
+              ].map((opt) {
+                return ChoiceChip(
+                  label: Text(opt.label),
+                  selected: _chunkSizeChars == opt.size,
+                  onSelected: _runningBatch
+                      ? null
+                      : (_) {
+                          _chunkSizeChars = opt.size;
+                          _rebuildPlan();
+                        },
+                );
+              }).toList(),
+            ),
+            const Divider(height: 22),
+            Row(
+              children: [
+                Icon(Icons.analytics_outlined, size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '원본 ${BatchTransferBuilder.formatBytes(plan.originalBytes)} → '
+                    'ZIP ${BatchTransferBuilder.formatBytes(plan.compressedBytes)} ($pct%) · '
+                    '청크 ${plan.chunks.length}개 · '
+                    '예상 ${HangulHidEncoder.formatDurationKo(totalEta)}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: cs.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'SHA-256: ${plan.sha256Hex.substring(0, 16)}...',
+              style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExecutionCard(
+    ColorScheme cs,
+    BatchPlan plan,
+    int doneChunks,
+    bool hasPartialProgress,
+  ) {
+    final canStart = _ctrl.isConnected && !_runningBatch && !_ctrl.isSending;
+    final remainingEta = _estimateRemainingPlanDuration(plan);
+
+    return Card(
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '3. 배치 전송 실행 ($doneChunks / ${plan.chunks.length} 청크 완료)',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                if (_runningBatch)
+                  TextButton.icon(
+                    onPressed: widget.onEnterDimMode,
+                    icon: const Icon(Icons.dark_mode_outlined, size: 16),
+                    label: const Text('절전 화면'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: plan.chunks.map((c) {
+                final (icon, color) = switch (c.state) {
+                  BatchChunkState.done => (Icons.check_circle, Colors.green),
+                  BatchChunkState.sending => (Icons.sync, cs.primary),
+                  BatchChunkState.failed => (Icons.error, cs.error),
+                  BatchChunkState.pending =>
+                    (Icons.hourglass_empty, cs.outline),
+                };
+                return ActionChip(
+                  avatar: Icon(icon, size: 16, color: color),
+                  label: Text('#${c.index}'),
+                  tooltip: '탭하여 청크 #${c.index}만 단독 재전송',
+                  onPressed: canStart ? () => _resendSingleChunk(c) : null,
+                );
+              }).toList(),
+            ),
+            if (_runningBatch) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: _ctrl.overallTypingProgress),
+              const SizedBox(height: 4),
+              Text(
+                '남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (현재 청크 대기 ${_ctrl.status.queueUsed}키)',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed:
+                        canStart ? () => _runBatch(resumeOnly: false) : null,
+                    icon: const Icon(Icons.play_arrow),
+                    label: Text(
+                      '전체 전송 (${HangulHidEncoder.formatDurationKo(_estimateTotalPlanDuration(plan))})',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: _ctrl.isConnected &&
+                          (_runningBatch || _ctrl.status.queueBusy)
+                      ? _ctrl.abortTyping
+                      : null,
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: const Text('중단'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: cs.error,
+                    foregroundColor: cs.onError,
+                  ),
+                ),
+              ],
+            ),
+            if (hasPartialProgress) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed:
+                          canStart ? () => _runBatch(resumeOnly: true) : null,
+                      icon: const Icon(Icons.fast_forward),
+                      label: Text(
+                        '미완료 청크부터 이어서 전송 (${HangulHidEncoder.formatDurationKo(remainingEta)})',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (doneChunks == plan.chunks.length) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: canStart ? _runFinalizeOnly : null,
+                icon: const Icon(Icons.verified_outlined),
+                label: const Text('SHA-256 검증 & 압축 해제만 재실행'),
+              ),
+            ],
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: () =>
+                  setState(() => _showCommandPreview = !_showCommandPreview),
+              icon: Icon(
+                _showCommandPreview ? Icons.expand_less : Icons.expand_more,
+              ),
+              label: const Text('실행 명령어 미리보기'),
+            ),
+            if (_showCommandPreview)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: SelectableText(
+                  '--- INIT ---\n${plan.initCommand}\n'
+                  '--- CHUNK #1 (of ${plan.chunks.length}) ---\n'
+                  '${plan.chunks.first.command.substring(0, plan.chunks.first.command.length.clamp(0, 260))}...\n\n'
+                  '--- FINALIZE ---\n${plan.finalizeCommand}',
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
