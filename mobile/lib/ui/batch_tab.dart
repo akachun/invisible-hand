@@ -670,9 +670,9 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
             Wrap(
               spacing: 8,
               children: [
-                (label: '보통 (4.5KB)', size: 4560),
-                (label: '크게 (9KB)', size: 9120),
-                (label: '초대형 (15KB)', size: 15200),
+                (label: '보통 (4.8KB)', size: 4800),
+                (label: '크게 (9.6KB)', size: 9600),
+                (label: '초대형 (14.4KB)', size: 14400),
               ].map((opt) {
                 return ChoiceChip(
                   label: Text(opt.label),

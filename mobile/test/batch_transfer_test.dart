@@ -142,10 +142,13 @@ void main() {
 
         switch (shell) {
           case BatchShell.windowsPowerShell:
+            expect(plan.chunks.first.command, contains("ac _ih_001.b64 '"));
+            expect(plan.chunks.first.command, isNot(contains("@'")));
             expect(plan.finalizeCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
             expect(plan.finalizeCommand, contains('tar -xzf \$f'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
           case BatchShell.windowsCmd:
+            expect(plan.chunks.first.command, contains('>>_ih_001.b64 echo '));
             expect(plan.finalizeCommand, contains('certutil -f -decode'));
             expect(plan.finalizeCommand, contains('tar -xzf _ih_out.tgz'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));

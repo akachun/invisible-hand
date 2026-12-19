@@ -166,9 +166,10 @@ class BatchPlan {
 
 class BatchTransferBuilder {
   static const int lineWrapCols = 76;
+  static const int singleLineCols = 160;
 
-  /// Default Base64 chars per chunk (60 lines * 76 cols = 4560 chars; ~25s at 초고속)
-  static const int defaultChunkBase64Chars = 4560;
+  /// Default Base64 chars per chunk (30 lines * 160 cols = 4800 chars; valid multiple of 4)
+  static const int defaultChunkBase64Chars = 4800;
 
   static const Set<String> _bloatDirs = {
     '.git',
@@ -389,11 +390,10 @@ class BatchTransferBuilder {
     return Duration(milliseconds: totalMs);
   }
 
-  static List<String> _wrapLines(String text) {
+  static List<String> _wrapLines(String text, {int cols = lineWrapCols}) {
     final lines = <String>[];
-    for (var i = 0; i < text.length; i += lineWrapCols) {
-      final end =
-          (i + lineWrapCols > text.length) ? text.length : i + lineWrapCols;
+    for (var i = 0; i < text.length; i += cols) {
+      final end = (i + cols > text.length) ? text.length : i + cols;
       lines.add(text.substring(i, end));
     }
     return lines;
@@ -413,25 +413,29 @@ class BatchTransferBuilder {
     String fileName,
     String b64Slice,
   ) {
-    final lines = _wrapLines(b64Slice);
     final sb = StringBuffer();
 
     switch (shell) {
+      // Single-line statements ONLY (never enters >> multi-line heredoc mode!).
+      // Resets PowerShell PSReadLine buffer to 0 bytes on every Enter (~180B max),
+      // completely eliminating PSReadLine's ~4KB multi-line slowdown/key-drop cliff.
       case BatchShell.windowsPowerShell:
-        sb.writeln("@'");
+        final lines = _wrapLines(b64Slice, cols: singleLineCols);
+        sb.writeln('rm -ea 0 $fileName');
         for (final line in lines) {
-          sb.writeln(line);
+          sb.writeln("ac $fileName '$line'");
         }
-        sb.writeln("'@ | Set-Content -Encoding Ascii $fileName");
 
+      // Single-line CMD statements with leading redirection (avoids trailing-digit `2>>` bug!)
       case BatchShell.windowsCmd:
-        sb.writeln('(');
+        final lines = _wrapLines(b64Slice, cols: singleLineCols);
+        sb.writeln('del /q $fileName 2>nul');
         for (final line in lines) {
-          sb.writeln('echo $line');
+          sb.writeln('>>$fileName echo $line');
         }
-        sb.writeln(')>$fileName');
 
       case BatchShell.macosTerminal:
+        final lines = _wrapLines(b64Slice, cols: lineWrapCols);
         sb.writeln("cat << 'EOF' > $fileName");
         for (final line in lines) {
           sb.writeln(line);
