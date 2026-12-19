@@ -1,73 +1,77 @@
 # Invisible Hand
 
-스마트폰(iOS / Android)에서 복사한 텍스트·클립보드(한글/영문/특수문자)를 **BLE**로 **ESP32-S3 USB 동글**에 전송해, PC에 **일반 USB 키보드가 타이핑하는 것처럼** 입력해 주는 오픈소스 프로젝트입니다.
+스마트폰(iOS / Android)에서 복사한 텍스트·클립보드(한글/영문/특수문자) 및 ZIP/다중 파일 배치를 **BLE**로 **ESP32-S3 USB 동글**에 전송해, PC에 **별도 드라이버/프로그램 설치 없이** 전달하는 프라이빗 프로젝트입니다.
 
-- PC에 별도 드라이버나 프로그램 설치가 필요 없습니다 (표준 USB HID Boot Keyboard).
-- BLE LE Secure Connections(LESC) + 6자리 Passkey + Bonding 보안으로 본인 스마트폰만 연결 가능합니다.
-- 한글 두벌식 자모 분해, Windows/macOS 한·영 전환, 가변 딜레이, PC CapsLock LED 동기화, 비상 중단(Abort)을 지원합니다.
+## 주요 기능 (`v0.5.1`)
+- **표준 USB HID Boot Keyboard + 선택형 Vendor HID (Report ID 6):** PC에 드라이버/저장장치(MSC)/시리얼(COM) 없이 즉시 인식됩니다.
+- **텍스트·클립보드 타이핑:** 한글 두벌식(KS X 5002) 자모 분해, Windows/macOS별 한·영 전환 키 및 설정 자동 저장, 백틱(`` ` ``)/백슬래시(`\`) 영문 자동 전환, PC CapsLock LED 동기화, 멀티 동글 별칭/OS 매핑, 실시간 예상 소요시간 및 비상 중단(Abort).
+- **ZIP/다중 파일 배치 전송 (2가지 모드):**
+  1. **초고속 Vendor HID 모드 (Windows PowerShell 옵션 · 10~20 KB/s · 용량 무제한):** Windows 기본 `hidusb.sys` 드라이버(`hid.dll`)를 통해 Raw 바이너리를 직접 스트리밍합니다. 같은 PowerShell 창에서 2회차부터는 수신기 재로드 없이 수 초~수십 초 내에 대용량 레포를 전송합니다.
+  2. **순수 키보드 폴백 모드 (보안 차단 환경 / macOS / CMD):** Windows에서는 제로-리페인트 `Form.KeyPress` + `StringBuilder` 팝업으로 Windows Terminal 4KB ConPTY 병목을 우회하고(실측 ~43 c/s 무오타), 동글 64KB 스풀에 적재해 스마트폰 화면이 꺼져도 끝까지 단독 완주합니다.
+- **레포 다이어트 & 고압축:** `.git`/`node_modules`/빌드 폴더/미디어·바이너리·소스맵 원클릭 제외(`코드만 선택`), 용량 큰 순 정렬, `BZip2 L9` vs `GZip L9` 자동 최적 압축, SHA-256 무결성 검증 및 PC 내장 `tar -xf` 자동 해제.
+- **보안:** BLE LE Secure Connections (LESC ECDH P-256) + Bonding + 암호화 전용 GATT + 물리 `BOOT` 버튼 페어링 게이트(`supermini_release`).
 
-## 프로젝트 구조
+## 프로젝트 구조 (모노레포 — 펌웨어 · Android · iOS 통합)
 
-- [`docs/protocol.md`](docs/protocol.md) — BLE GATT UUID 및 바이너리 HID 프로토콜 명세
+- [`docs/protocol.md`](docs/protocol.md) — BLE GATT UUID, 바이너리 HID 프로토콜(v2), Vendor HID 프레임 명세
 - [`firmware/`](firmware/) — ESP32-S3 Super Mini PlatformIO 펌웨어 (`supermini_dev` / `supermini_release`)
-- [`mobile/`](mobile/) — Flutter 크로스플랫폼 앱 (iOS / Android, 한글 두벌식 분해 + BLE GATT 제어)
+- [`mobile/`](mobile/) — Flutter 크로스플랫폼 앱
+  - [`mobile/lib/`](mobile/lib/) — 공통 Dart 코드 (한글 인코더, BLE 컨트롤러, 배치 엔진, UI)
+  - [`mobile/android/`](mobile/android/) — Android 프로젝트 (Gradle / APK)
+  - [`mobile/ios/`](mobile/ios/) — iOS 프로젝트 (Xcode / CocoaPods / 무선 배포)
+  - [`mobile/test/`](mobile/test/) — 유닛/위젯 테스트 (23개)
 
-## 빠른 시작 (1단계: ESP32-S3 Super Mini 펌웨어)
+## 1. ESP32-S3 Super Mini 펌웨어 빌드 및 업로드
 
-### 1. Passkey 커스터마이징 (선택)
+### 로컬 설정 (선택)
 ```bash
 cp firmware/include/config_local.h.example firmware/include/config_local.h
-# config_local.h 에서 IH_BLE_PASSKEY (6자리 숫자)를 원하는 값으로 수정
 ```
+> 순수 키보드만 노출하고 Vendor HID를 아예 끄려면 `config_local.h`에 `#define IH_ENABLE_VENDOR_HID 0`을 추가합니다.
 
-### 2. 빌드 및 업로드
-ESP32-S3 Super Mini를 USB-C 케이블로 Mac/PC에 연결합니다.
-> 첫 업로드 시 시리얼 포트가 안 잡히면 보드의 **`BOOT` 버튼을 누른 상태에서 `RST`를 한 번 눌렀다 떼거나**, **`BOOT` 버튼을 누른 채 USB를 꽂으면** 다운로드 모드로 진입합니다.
+### 빌드 및 업로드
+`BOOT` 버튼을 누른 채 ESP32-S3를 Mac에 연결한 뒤 업로드하고, 완료 후 케이블을 뺐다 다시 꽂으면 정상 부팅됩니다.
 
 ```bash
 cd firmware
 
-# 개발용 빌드 & 업로드 (USB HID 키보드 + 시리얼 로그 확인 가능)
+# 개발용 (USB HID + USB CDC 시리얼 로그)
 pio run -e supermini_dev -t upload
-pio device monitor
 
-# 실사용 빌드 & 업로드 (순수 USB HID 키보드 단독 모드, 시리얼 포트 숨김)
+# 실사용 (USB HID 단독 — Boot Keyboard + Vendor HID, 시리얼 포트 숨김)
 pio run -e supermini_release -t upload
 ```
 
-### 3. 앱 없이 즉시 동작 테스트 (nRF Connect / LightBlue)
-1. 스마트폰에 **nRF Connect** (iOS/Android) 설치 후 `InvisibleHand` 스캔 및 연결
-2. 페어링 팝업이 뜨면 Passkey (`config_local.h` 또는 기본 `482910`) 입력
-3. 서비스 `7a5c0001-...` 아래 `TEXT_TX` (`7a5c0003-...`)에 UTF-8 텍스트 예: `Hello Invisible Hand!` 전송
-4. PC 메모장/편집기에 키보드 타이핑처럼 입력되는지 확인!
+## 2. 모바일 앱 빌드 및 배포 (Android / iOS)
 
-## 2단계: 모바일 앱 (Flutter — Android / iOS)
-
-### 테스트 및 Android APK 빌드
+### 단위 테스트
 ```bash
 cd mobile
 flutter test
+```
 
-# Android Release APK 빌드 (macOS Homebrew OpenJDK 17 사용 시)
+### Android Release APK 빌드
+```bash
+cd mobile
 JAVA_HOME=/opt/homebrew/opt/openjdk@17 PATH="/opt/homebrew/opt/openjdk@17/bin:$PATH" flutter build apk --release
-# 결과물: mobile/build/app/outputs/flutter-apk/app-release.apk
+# 산출물: mobile/build/app/outputs/flutter-apk/app-release.apk
 ```
 
-### Android 기기 직접 설치 (USB 디버깅 연결 시)
+### iOS Release 빌드 및 무선 설치 (macOS + Xcode)
 ```bash
-adb install -r mobile/build/app/outputs/flutter-apk/app-release.apk
+cd mobile
+flutter build ios --release
+# 산출물: mobile/build/ios/iphoneos/Runner.app
+
+# 페어링된 iPhone 목록 확인 및 무선 설치
+xcrun devicectl list devices
+xcrun devicectl device install app --device <DEVICE_ID> build/ios/iphoneos/Runner.app
 ```
 
-### iOS 빌드 (CocoaPods 필요)
-```bash
-brew install cocoapods
-cd mobile && flutter build ios --release
-```
-
-## 보드 물리 버튼 (`BOOT` / GPIO 0)
+## 3. 보드 물리 버튼 (`BOOT` / GPIO 0)
 
 | 동작 | 기능 |
 | :--- | :--- |
-| **짧게 누르기 (< 1초)** | 비상 중단 (즉시 타이핑 큐 비우기 & 모든 키 해제) |
+| **짧게 누르기 (< 1초)** | 비상 중단 (타이핑 큐/스풀/Vendor HID 즉시 중단 및 모든 키 해제) |
 | **3초 길게 누르기** | 60초간 BLE 페어링 모드 열기 (추가 스마트폰 등록) |
 | **10초 길게 누르기** | 모든 페어링 정보 초기화 후 재부팅 |

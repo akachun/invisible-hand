@@ -1,19 +1,19 @@
-# Invisible Hand — BLE-to-USB-HID Protocol Specification (v1)
+# Invisible Hand — BLE-to-USB-HID Protocol Specification (v2)
 
 ## 1. Overview
 
-`Invisible Hand` bridges a smartphone (iOS / Android) over **BLE GATT** to an **ESP32-S3** dongle presenting itself as a standard **USB HID Boot Keyboard** (no host drivers or software required).
+`Invisible Hand` bridges a smartphone (iOS / Android) over **BLE GATT** to an **ESP32-S3** dongle presenting itself as a standard **USB HID Boot Keyboard** (Report ID `1`) plus an optional **Vendor HID** channel (Report ID `6`, 64-byte IN/OUT, Usage Page `0xFF00`) within the same single USB HID interface (zero drivers, zero USB Mass Storage, zero COM ports).
 
 - **Korean (Hangul) decomposition**, OS-specific IME key selection (Windows / macOS), and typing timing profiles are computed on the smartphone client and streamed as compact binary HID commands.
-- The ESP32-S3 firmware remains lightweight, deterministic, and OS-agnostic while providing hardware-accurate keystroke timing, real-time PC keyboard LED state feedback (`CapsLock` / `NumLock` / `ScrollLock`), and BLE bonding security.
+- The ESP32-S3 firmware remains lightweight, deterministic, and OS-agnostic while providing hardware-accurate keystroke timing, 64KB autonomous SRAM spooling, optional 10–20 KB/s Vendor HID binary streaming, real-time PC keyboard LED state feedback, and BLE bonding security.
 
 ---
 
 ## 2. BLE GATT Profile
 
 - **Advertised Device Name:** `InvisibleHand` (configurable in `firmware/include/config.h`)
-- **Security:** BLE LE Secure Connections (LESC) + Bonding + 6-digit Passkey (MITM protection)
-- **MTU:** Client should request MTU `>= 185` (ESP32 NimBLE supports up to `517`).
+- **Security:** BLE LE Secure Connections (LESC ECDH P-256) + Bonding (Just Works) + Encrypted-only GATT + Physical `BOOT` button pairing gate (`IH_REQUIRE_PAIRING_BUTTON=1` in `supermini_release`).
+- **MTU:** Client should request MTU `>= 185` (ESP32 NimBLE supports up to `256`–`517`).
 
 ### Service & Characteristics
 
@@ -80,7 +80,9 @@ Commands written to `CONTROL` execute **immediately** (bypassing the typing queu
 | `0x02` | `SET_DELAY` | `<press_ms:u16> <gap_ms:u16>` | Update default `press_ms` (`5..200`) and `gap_ms` (`5..500`). |
 | `0x03` | `RELEASE_ALL` | — | Immediately release all keys (does not clear queue). |
 | `0x04` | `PING_STATUS` | — | Force an immediate `STATUS` notification. |
-| `0x05` | `SET_BURST_TIMING` | `<press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8>` | Configure `ASCII_BURST` timings (`press/gap`: `0..50ms`, `enter`: `5..250ms`). |
+| `0x05` | `SET_BURST_TIMING` | `<press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8> [flags:u8]` | Configure `ASCII_BURST` timings (`press/gap`: `0..50ms`, `enter`: `5..250ms`). Optional `flags` bit 0 (`0x01`) enables 1-Key Rollover pipelining. |
+| `0x06` | `START_RAW_HID` | `<total_bytes:u32_le>` | Arm Vendor HID binary streaming mode: after Priority-1 `HID_CMD` drains and PC sends `"IHGO"` on Report ID 6, routes `ASCII_BURST` bytes directly over USB Vendor HID until `total_bytes` + EOF. |
+| `0x07` | `STOP_RAW_HID` | — | Exit Vendor HID binary streaming mode and clear the 64KB ring buffer. |
 | `0xFE` | `REBOOT` | — | Restart ESP32-S3 cleanly. |
 | `0xFF` | `ENTER_BOOTLOADER` | — | Reboot ESP32-S3 into USB ROM Download Mode (useful for flashing `release` builds). |
 
@@ -94,8 +96,10 @@ Offset  Type     Field
 0       uint8    protocol_version (0x02)
 1       uint8    flags:
                    bit 0 (0x01): usb_mounted
-                   bit 1 (0x02): queue_busy (HID queue OR 64KB burst spool active)
+                   bit 1 (0x02): queue_busy (HID queue, burst spool, or raw HID active)
                    bit 2 (0x04): pairing_window_active
+                   bit 3 (0x08): vendor_hid_enabled (firmware supports Report ID 6)
+                   bit 4 (0x10): raw_hid_active (Vendor HID stream in progress)
 2       uint8    hid_leds (from PC USB HID Output Report):
                    bit 0 (0x01): Num Lock
                    bit 1 (0x02): Caps Lock
@@ -105,17 +109,26 @@ Offset  Type     Field
 3       uint8    reserved (0x00)
 4..5    uint16   queue_used (pending HID actions in 1024-op queue)
 6..7    uint16   queue_free (free slots in HID queue)
-8..9    uint16   burst_used (pending ASCII bytes in 64KB SRAM spool)
-10..11  uint16   burst_free (free bytes in 64KB SRAM spool)
+8..9    uint16   burst_used (pending bytes in 64KB SRAM ring buffer)
+10..11  uint16   burst_free (free bytes in 64KB SRAM ring buffer)
 ```
 
-### Flow Control Guideline (Long Clipboards)
-The dongle holds a ring buffer of `512` HID actions (`queue_free` reported in `STATUS`).
-When streaming long texts, the client should check `queue_free` before writing the next chunk and wait for a `STATUS` notification whenever `queue_free < chunk_ops`.
+### Flow Control Guideline
+- **HID Queue:** `1024` HID actions (`queue_free` in `STATUS`).
+- **64KB Ring Buffer (`ASCII_BURST`):** `65,536` bytes (`burst_free` in `STATUS`). In Vendor HID mode, the dongle continuously drains the buffer over USB while BLE refills it, supporting arbitrarily large transfers.
 
 ---
 
-## 6. Physical Button (`BOOT` / GPIO 0) Controls
+## 6. Vendor HID Binary Framing (USB Report ID `6`, 64 Bytes)
+
+- **PC → Dongle (Output Report, 64B):** `[0x06, 'I', 'H', 'G', 'O', ...]` signals that the host has opened the Vendor HID handle (`UsagePage 0xFF00, Usage 0x01`) and is ready to receive.
+- **Dongle → PC (Input Report, 64B):**
+  - `DATA`: `[0x06, 'I', 'H', 0x01, seq_lo, seq_hi, len(1..57), payload[0..56]]`
+  - `EOF`:  `[0x06, 'I', 'H', 0x02, total_u32_le, ...]`
+
+---
+
+## 7. Physical Button (`BOOT` / GPIO 0) Controls
 
 | Action | Behavior |
 | :--- | :--- |
