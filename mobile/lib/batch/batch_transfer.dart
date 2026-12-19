@@ -416,15 +416,24 @@ class BatchTransferBuilder {
     final sb = StringBuffer();
 
     switch (shell) {
-      // Single-line statements ONLY (never enters >> multi-line heredoc mode!).
-      // Resets PowerShell PSReadLine buffer to 0 bytes on every Enter (~180B max),
-      // completely eliminating PSReadLine's ~4KB multi-line slowdown/key-drop cliff.
+      // Bypass PowerShell PSReadLine completely during Base64 streaming!
+      // Interactive PSReadLine drops ~50% of keys past ~4KB on Windows Terminal,
+      // whereas [Console]::ReadLine() reads directly from Win32 ReadConsole into
+      // a buffered StreamWriter (zero PSReadLine overhead, 1 file write per chunk).
+      // 76-char lines stay 3x below .NET Framework 4.8's 254-char ReadLine buffer.
       case BatchShell.windowsPowerShell:
-        final lines = _wrapLines(b64Slice, cols: singleLineCols);
-        sb.writeln('rm -ea 0 $fileName');
+        final lines = _wrapLines(b64Slice, cols: lineWrapCols);
+        sb.writeln(
+          "\$p=Join-Path \$PWD '$fileName';"
+          '\$w=New-Object IO.StreamWriter \$p;'
+          "try{while(\$null -ne (\$l=[Console]::ReadLine()) -and \$l -ne '---')"
+          '{\$w.WriteLine(\$l)}}finally{\$w.Close()}',
+        );
         for (final line in lines) {
-          sb.writeln("ac $fileName '$line'");
+          sb.writeln(line);
         }
+        sb.writeln('---');
+        sb.writeln();
 
       // Single-line CMD statements with leading redirection (avoids trailing-digit `2>>` bug!)
       case BatchShell.windowsCmd:

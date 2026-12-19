@@ -142,7 +142,9 @@ void main() {
 
         switch (shell) {
           case BatchShell.windowsPowerShell:
-            expect(plan.chunks.first.command, contains("ac _ih_001.b64 '"));
+            expect(plan.chunks.first.command, contains('[Console]::ReadLine()'));
+            expect(plan.chunks.first.command, contains('IO.StreamWriter'));
+            expect(plan.chunks.first.command, contains('\n---\n'));
             expect(plan.chunks.first.command, isNot(contains("@'")));
             expect(plan.finalizeCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
             expect(plan.finalizeCommand, contains('tar -xzf \$f'));
