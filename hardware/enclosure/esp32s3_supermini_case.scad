@@ -1,5 +1,5 @@
-// Invisible Hand — ESP32-S3 Super Mini Parametric Snap-Fit Enclosure v2 (mm)
-// Matched directly to 22.52 x 18.00 mm Super Mini PCB with BOOT & RST side-by-side BEHIND USB-C!
+// Invisible Hand — ESP32-S3 Super Mini (HW-747, 9 pins/side) Parametric Enclosure v3 (mm)
+// Matched directly to HW-747 pinout: 23.50 x 18.00 mm PCB, BOOT & RST below USB-C corners!
 
 $fn = 32;
 
@@ -11,22 +11,22 @@ floor_t = 1.40;
 roof_t  = 1.40;
 
 pcb_w   = 18.00;
-pcb_l   = 22.52;
+pcb_l   = 23.50;
 clr_x   = 0.30;
-clr_y   = 0.34;
+clr_y   = 0.30;
 
 cav_w   = pcb_w + 2 * clr_x; // 18.60 mm
-cav_l   = pcb_l + 2 * clr_y; // 23.20 mm
-rail_h  = 1.00;              // Clears underside USB-C shield legs
+cav_l   = pcb_l + 2 * clr_y; // 24.10 mm
+rail_h  = 1.00;
 rail_w  = 1.60;
 cav_h   = 6.80;
 
 out_w   = cav_w + 2 * wall;  // 21.80 mm
-out_l   = cav_l + 2 * wall;  // 26.40 mm
+out_l   = cav_l + 2 * wall;  // 27.30 mm
 base_h  = floor_t + cav_h;   // 8.20 mm
 
 pcb_x0  = wall + clr_x;      // 1.90 mm
-pcb_y0  = wall;              // 1.60 mm (USB-C overhangs flush with front face)
+pcb_y0  = wall;              // 1.60 mm
 
 usbc_w  = 11.60;
 usbc_z0 = floor_t + rail_h + 0.60;
@@ -35,19 +35,17 @@ lip_tol = 0.25;
 lip_thk = 1.20;
 lip_h   = 1.80;
 
-// Exact BOOT & RST buttons: side-by-side behind USB-C (Y_pcb = 8.4mm, X_pcb = 6.5 & 11.5mm)
-btn_w   = 2.80;
-btn_l   = 3.80;
-btn_y0  = pcb_y0 + 8.40 - btn_l / 2;
-boot_x0 = pcb_x0 + 6.50 - btn_w / 2;
-rst_x0  = pcb_x0 + 11.50 - btn_w / 2;
+// Exact HW-747 BOOT & RST buttons (aligned with pin 3 [GP1 / 3V3] below USB-C corners)
+btn_w   = 3.20;
+btn_l   = 4.40;
+btn_y0  = pcb_y0 + 7.20 - btn_l / 2;
+boot_x0 = pcb_x0 + 4.60 - btn_w / 2;
+rst_x0  = pcb_x0 + 13.40 - btn_w / 2;
 
-// Exact Power & Status LEDs
-led_s      = 2.20;
-pwr_led_x0 = pcb_x0 + 3.50 - led_s / 2;
-pwr_led_y0 = pcb_y0 + 5.50 - led_s / 2;
-st_led_x0  = pcb_x0 + 13.20 - led_s / 2;
-st_led_y0  = pcb_y0 + 11.20 - led_s / 2;
+// Exact HW-747 WS2812 RGB LED (GPIO48) near pin 7 (GP10)
+led_s      = 2.60;
+rgb_led_x0 = pcb_x0 + 14.40 - led_s / 2;
+rgb_led_y0 = pcb_y0 + 16.80 - led_s / 2;
 
 module rounded_box(w, l, h, r=1.0) {
     hull() {
@@ -86,9 +84,8 @@ module top_lid() {
         // Mirrored BOOT & RST slots
         translate([out_w - (boot_x0 + btn_w), btn_y0, -1]) cube([btn_w, btn_l, roof_t + 2]);
         translate([out_w - (rst_x0 + btn_w),  btn_y0, -1]) cube([btn_w, btn_l, roof_t + 2]);
-        // Mirrored Power & Status LED holes
-        translate([out_w - (pwr_led_x0 + led_s), pwr_led_y0, -1]) cube([led_s, led_s, roof_t + 2]);
-        translate([out_w - (st_led_x0 + led_s),  st_led_y0,  -1]) cube([led_s, led_s, roof_t + 2]);
+        // Mirrored WS2812 RGB LED (GPIO48) viewport
+        translate([out_w - (rgb_led_x0 + led_s), rgb_led_y0, -1]) cube([led_s, led_s, roof_t + 2]);
     }
 }
 
