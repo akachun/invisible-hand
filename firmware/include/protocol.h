@@ -37,6 +37,8 @@ enum ControlOpcode : uint8_t {
     CTRL_RELEASE_ALL      = 0x03,
     CTRL_PING_STATUS      = 0x04,
     CTRL_SET_BURST_TIMING = 0x05, // <press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8> [flags:u8]
+    CTRL_START_RAW_HID    = 0x06, // <total_bytes:u32_le> (routes burstBuf_ to Vendor HID binary stream)
+    CTRL_STOP_RAW_HID     = 0x07, // exit Raw HID mode cleanly
     CTRL_REBOOT           = 0xFE,
     CTRL_ENTER_BOOTLOADER = 0xFF,
 };
@@ -50,6 +52,8 @@ constexpr uint8_t BURST_FLAG_ROLLOVER = 0x01; // 1-key rollover pipelining (half
 constexpr uint8_t STATUS_FLAG_USB_MOUNTED    = 0x01;
 constexpr uint8_t STATUS_FLAG_QUEUE_BUSY     = 0x02;
 constexpr uint8_t STATUS_FLAG_PAIRING_ACTIVE = 0x04;
+constexpr uint8_t STATUS_FLAG_VENDOR_HID     = 0x08;
+constexpr uint8_t STATUS_FLAG_RAW_HID_ACTIVE = 0x10;
 
 constexpr uint8_t LED_BIT_NUMLOCK    = 0x01;
 constexpr uint8_t LED_BIT_CAPSLOCK   = 0x02;
@@ -92,6 +96,13 @@ static_assert(sizeof(StatusPacket) == 12, "StatusPacket must be exactly 12 bytes
 
 inline uint16_t readU16LE(const uint8_t* p) {
     return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
+}
+
+inline uint32_t readU32LE(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
 }
 
 } // namespace ih

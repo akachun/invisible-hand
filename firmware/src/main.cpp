@@ -71,6 +71,10 @@ void setup() {
         g_ble.markStatusDirty();
     });
 
+    g_keyboard.setVendorReadyCallback([]() {
+        g_engine.notifyVendorPeerReady();
+    });
+
     g_ble.begin(&g_keyboard, &g_engine);
 }
 

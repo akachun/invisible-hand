@@ -344,6 +344,21 @@ void BleService::handleControlWrite(const uint8_t* data, size_t len) {
             }
             break;
 
+        case CTRL_START_RAW_HID:
+            if (len >= 5 && engine_) {
+                uint32_t totalBytes = readU32LE(&data[1]);
+                engine_->startRawHid(totalBytes);
+                forceStatusNotify_ = true;
+            }
+            break;
+
+        case CTRL_STOP_RAW_HID:
+            if (engine_) {
+                engine_->stopRawHid();
+                forceStatusNotify_ = true;
+            }
+            break;
+
         case CTRL_RELEASE_ALL:
             if (keyboard_) keyboard_->releaseAll();
             break;
@@ -372,9 +387,11 @@ StatusPacket BleService::buildStatusPacket() const {
     StatusPacket pkt = {};
     pkt.version = PROTOCOL_VERSION;
     pkt.flags = 0;
-    if (keyboard_ && keyboard_->isUsbMounted()) pkt.flags |= STATUS_FLAG_USB_MOUNTED;
-    if (engine_ && engine_->isBusy())           pkt.flags |= STATUS_FLAG_QUEUE_BUSY;
-    if (isPairingWindowActive())                pkt.flags |= STATUS_FLAG_PAIRING_ACTIVE;
+    if (keyboard_ && keyboard_->isUsbMounted())     pkt.flags |= STATUS_FLAG_USB_MOUNTED;
+    if (engine_ && engine_->isBusy())               pkt.flags |= STATUS_FLAG_QUEUE_BUSY;
+    if (isPairingWindowActive())                    pkt.flags |= STATUS_FLAG_PAIRING_ACTIVE;
+    if (keyboard_ && keyboard_->isVendorHidEnabled()) pkt.flags |= STATUS_FLAG_VENDOR_HID;
+    if (engine_ && engine_->isRawHidActive())       pkt.flags |= STATUS_FLAG_RAW_HID_ACTIVE;
 
     pkt.hid_leds   = keyboard_ ? keyboard_->getLedState() : 0;
     pkt.reserved   = 0;

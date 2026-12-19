@@ -119,8 +119,72 @@ bool TypingEngine::popBurstByte(uint8_t* out) {
     return ok;
 }
 
+size_t TypingEngine::popBurstChunk(uint8_t* out, size_t maxLen) {
+    if (!out || maxLen == 0) return 0;
+    size_t taken = 0;
+    portENTER_CRITICAL(&burstMux_);
+    while (taken < maxLen && burstCount_ > 0) {
+        out[taken++] = burstBuf_[burstTail_];
+        burstTail_ = (burstTail_ + 1) % burstCap_;
+        --burstCount_;
+    }
+    portEXIT_CRITICAL(&burstMux_);
+    return taken;
+}
+
+void TypingEngine::startRawHid(uint32_t totalBytes) {
+    if (totalBytes == 0) return;
+    portENTER_CRITICAL(&burstMux_);
+    burstHead_  = 0;
+    burstTail_  = 0;
+    burstCount_ = 0;
+    portEXIT_CRITICAL(&burstMux_);
+
+    rawHidExpected_  = totalBytes;
+    rawHidSent_      = 0;
+    rawHidSeq_       = 0;
+    rawHidPeerReady_ = false;
+    rawHidStartMs_   = millis();
+    rawHidActive_    = true;
+
+    if (taskHandle_) {
+        xTaskNotify(taskHandle_, NOTIFY_WORK_BIT, eSetBits);
+    }
+    IH_LOGF("Raw Vendor HID armed: expected=%lu bytes", static_cast<unsigned long>(totalBytes));
+    if (onStatusChanged_) onStatusChanged_();
+}
+
+void TypingEngine::stopRawHid() {
+    rawHidActive_    = false;
+    rawHidPeerReady_ = false;
+    rawHidExpected_  = 0;
+    rawHidSent_      = 0;
+    rawHidSeq_       = 0;
+
+    portENTER_CRITICAL(&burstMux_);
+    burstHead_  = 0;
+    burstTail_  = 0;
+    burstCount_ = 0;
+    portEXIT_CRITICAL(&burstMux_);
+
+    if (onStatusChanged_) onStatusChanged_();
+}
+
+void TypingEngine::notifyVendorPeerReady() {
+    if (!rawHidActive_) return;
+    rawHidPeerReady_ = true;
+    rawHidStartMs_   = millis();
+    if (taskHandle_) {
+        xTaskNotify(taskHandle_, NOTIFY_WORK_BIT, eSetBits);
+    }
+}
+
 void TypingEngine::abort() {
-    abortRequested_ = true;
+    abortRequested_  = true;
+    rawHidActive_    = false;
+    rawHidPeerReady_ = false;
+    rawHidExpected_  = 0;
+    rawHidSent_      = 0;
 
     portENTER_CRITICAL(&burstMux_);
     burstHead_  = 0;
@@ -190,7 +254,7 @@ uint16_t TypingEngine::getBurstFree() const {
 }
 
 bool TypingEngine::isBusy() const {
-    return busy_ || getQueueUsed() > 0 || getBurstUsed() > 0;
+    return busy_ || rawHidActive_ || getQueueUsed() > 0 || getBurstUsed() > 0;
 }
 
 void TypingEngine::workerTaskEntry(void* arg) {
@@ -222,6 +286,9 @@ void TypingEngine::workerLoop() {
 
             busy_ = true;
             executeAction(action);
+            if (rawHidActive_) {
+                rawHidStartMs_ = millis(); // Keep Raw HID timeout fresh while Stage 1 is still typing!
+            }
 
             if (abortRequested_) {
                 abortRequested_ = false;
@@ -246,7 +313,14 @@ void TypingEngine::workerLoop() {
             continue;
         }
 
-        // Priority 2: Drain ultra-fast 64KB ASCII burst spool autonomously
+        // Priority 2A: High-speed Vendor HID Binary Stream (10-30 KB/s, unlimited file size!)
+        if (rawHidActive_) {
+            busy_ = true;
+            processRawHidStream();
+            continue;
+        }
+
+        // Priority 2B: Drain ultra-fast 64KB ASCII burst spool autonomously
         if (popBurstByte(&burstCh)) {
             if (abortRequested_) {
                 abortRequested_ = false;
@@ -333,6 +407,105 @@ bool TypingEngine::interruptibleDelay(uint32_t ms) {
         // Woken by NOTIFY_WORK_BIT (new BLE packet arrived) -> keep waiting remaining ticks!
     }
     return false;
+}
+
+void TypingEngine::processRawHidStream() {
+    if (!keyboard_ || !keyboard_->isVendorHidEnabled()) {
+        stopRawHid();
+        return;
+    }
+
+    if (abortRequested_) {
+        abortRequested_ = false;
+        xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
+        stopRawHid();
+        busy_ = false;
+        return;
+    }
+
+    // Safety timeout: auto-exit if PC never sends "IHGO" or stalls for 45 seconds
+    if (millis() - rawHidStartMs_ > 45000UL) {
+        IH_LOGF("WARN: Raw Vendor HID timed out after 45s (sent=%lu/%lu)",
+                static_cast<unsigned long>(rawHidSent_),
+                static_cast<unsigned long>(rawHidExpected_));
+        stopRawHid();
+        busy_ = false;
+        return;
+    }
+
+    // Step 1: Wait until PC PowerShell script opens Vendor HID and sends "IHGO"
+    if (!rawHidPeerReady_) {
+        uint32_t notified = 0;
+        xTaskNotifyWait(0, NOTIFY_ABORT_BIT | NOTIFY_WORK_BIT, &notified, pdMS_TO_TICKS(50));
+        if (notified & NOTIFY_ABORT_BIT) {
+            abortRequested_ = false;
+            stopRawHid();
+            busy_ = false;
+        }
+        return;
+    }
+
+    // Step 2: Check if all expected bytes have been streamed -> send EOF report & finish!
+    if (rawHidSent_ >= rawHidExpected_) {
+        uint8_t eofPkt[63] = {};
+        eofPkt[0] = 'I';
+        eofPkt[1] = 'H';
+        eofPkt[2] = 0x02; // EOF
+        eofPkt[3] = static_cast<uint8_t>(rawHidExpected_ & 0xFF);
+        eofPkt[4] = static_cast<uint8_t>((rawHidExpected_ >> 8) & 0xFF);
+        eofPkt[5] = static_cast<uint8_t>((rawHidExpected_ >> 16) & 0xFF);
+        eofPkt[6] = static_cast<uint8_t>((rawHidExpected_ >> 24) & 0xFF);
+        keyboard_->sendVendorReport(eofPkt);
+        IH_LOGF("Raw Vendor HID COMPLETE: %lu bytes in %u packets",
+                static_cast<unsigned long>(rawHidSent_),
+                static_cast<unsigned>(rawHidSeq_));
+        stopRawHid();
+        busy_ = false;
+        return;
+    }
+
+    // Step 3: Coalesce up to 57 bytes per USB HID packet (wait briefly for BLE to fill a full packet)
+    uint32_t remaining = rawHidExpected_ - rawHidSent_;
+    size_t want = (remaining < 57) ? static_cast<size_t>(remaining) : 57;
+    if (getBurstUsed() < want) {
+        uint32_t notified = 0;
+        xTaskNotifyWait(0, NOTIFY_ABORT_BIT | NOTIFY_WORK_BIT, &notified, pdMS_TO_TICKS(15));
+        if (notified & NOTIFY_ABORT_BIT) {
+            abortRequested_ = false;
+            stopRawHid();
+            busy_ = false;
+            return;
+        }
+    }
+
+    uint8_t pkt[63] = {};
+    size_t taken = popBurstChunk(&pkt[6], want);
+    if (taken == 0) {
+        return;
+    }
+
+    pkt[0] = 'I';
+    pkt[1] = 'H';
+    pkt[2] = 0x01; // DATA
+    pkt[3] = static_cast<uint8_t>(rawHidSeq_ & 0xFF);
+    pkt[4] = static_cast<uint8_t>((rawHidSeq_ >> 8) & 0xFF);
+    pkt[5] = static_cast<uint8_t>(taken);
+
+    if (!keyboard_->sendVendorReport(pkt)) {
+        IH_LOGF("WARN: sendVendorReport failed at seq=%u", static_cast<unsigned>(rawHidSeq_));
+        stopRawHid();
+        busy_ = false;
+        return;
+    }
+
+    rawHidSent_ += static_cast<uint32_t>(taken);
+    ++rawHidSeq_;
+    rawHidStartMs_ = millis();
+
+    // Refresh BLE burstFree frequently so phone can stream unlimited file sizes continuously!
+    if ((rawHidSeq_ & 0x0F) == 0 || rawHidSent_ >= rawHidExpected_) {
+        if (onStatusChanged_) onStatusChanged_();
+    }
 }
 
 void TypingEngine::executeBurstByte(uint8_t ch) {

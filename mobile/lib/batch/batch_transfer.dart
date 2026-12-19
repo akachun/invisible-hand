@@ -201,6 +201,7 @@ class BatchPlan {
     required this.originalBytes,
     required this.archiveBytes,
     required this.archiveFormat,
+    required this.archiveFileName,
     required this.encodingLabel,
     required this.sha256Hex,
     required this.base64Length,
@@ -210,6 +211,8 @@ class BatchPlan {
     this.autonomousSetupCommand,
     this.autonomousBurstPayload,
     this.autonomousDelayMs = 2500,
+    this.vendorHidReceiverScript,
+    this.vendorHidQuickScript,
   });
 
   final BatchShell shell;
@@ -222,8 +225,9 @@ class BatchPlan {
 
   /// Winning archive format label: 'tar.bz2' or 'tar.gz'
   final String archiveFormat;
+  final String archiveFileName;
 
-  /// Wire payload encoding label: 'Base44 (Zero-Shift)' or 'Base64'
+  /// Wire payload encoding label: 'Base64'
   final String encodingLabel;
 
   final String sha256Hex;
@@ -237,6 +241,12 @@ class BatchPlan {
   final String? autonomousSetupCommand;
   final String? autonomousBurstPayload;
   final int autonomousDelayMs;
+
+  /// Optional Windows PowerShell Vendor HID (Report ID 6, 10-30 KB/s) binary receiver scripts:
+  /// - [vendorHidReceiverScript]: defines `IH.V` once (if not yet loaded) + receives + extracts
+  /// - [vendorHidQuickScript]: tiny 380-char invoke when `IH.V` is already loaded in this PowerShell
+  final String? vendorHidReceiverScript;
+  final String? vendorHidQuickScript;
 
   int get compressedBytes => archiveBytes.length;
 
@@ -451,13 +461,11 @@ class BatchTransferBuilder {
 
     final sha256Hex = sha256.convert(compressedBytes).toString().toLowerCase();
     final isPs = shell == BatchShell.windowsPowerShell;
-    final encodedPayload = isPs
-        ? ZeroShiftBase44.encode(compressedBytes)
-        : base64Encode(compressedBytes);
-    final encodingLabel = isPs ? 'Base44 (Zero-Shift)' : 'Base64';
-    final chunkExt = isPs ? 'b44' : 'b64';
+    final encodedPayload = base64Encode(compressedBytes);
+    const encodingLabel = 'Base64';
+    const chunkExt = 'b64';
 
-    // Ensure chunk size is a clean multiple of 12 (valid quantum for BOTH Base64 [4] & Base44 [3]!)
+    // Ensure chunk size is a clean multiple of 12 (valid Base64 quantum)
     final safeChunkSize = ((chunkBase64Chars.clamp(756, 15192)) ~/ 12) * 12;
     final chunks = <BatchChunk>[];
     var chunkIndex = 1;
@@ -491,6 +499,7 @@ class BatchTransferBuilder {
       originalBytes: originalTotal,
       archiveBytes: compressedBytes,
       archiveFormat: archiveFormat,
+      archiveFileName: archiveFileName,
       encodingLabel: encodingLabel,
       sha256Hex: sha256Hex,
       base64Length: encodedPayload.length,
@@ -508,6 +517,24 @@ class BatchTransferBuilder {
           : null,
       autonomousBurstPayload:
           isPs ? _formatPopupBase64Payload(encodedPayload) : null,
+      vendorHidReceiverScript: isPs
+          ? _buildPsVendorHidScript(
+              safeDir,
+              sha256Hex,
+              archiveFileName,
+              compressedBytes.length,
+              includeTypeDef: true,
+            )
+          : null,
+      vendorHidQuickScript: isPs
+          ? _buildPsVendorHidScript(
+              safeDir,
+              sha256Hex,
+              archiveFileName,
+              compressedBytes.length,
+              includeTypeDef: false,
+            )
+          : null,
     );
   }
 
@@ -574,23 +601,81 @@ class BatchTransferBuilder {
     return '${_wrapLines(b64, cols: lineWrapCols).join(' ')}\n';
   }
 
-  /// Compact PowerShell inline Zero-Shift Base44 decoder -> writes decoded bytes to `$p`.
-  static const String _psBase44DecodeToP =
-      "\$a='${ZeroShiftBase44.alphabet}';\$m=@{};"
-      "for(\$i=0;\$i -lt 44;\$i++){\$m[\$a[\$i]]=\$i};"
-      "\$s=\$b -replace '\\s','';"
-      "\$o=New-Object Collections.Generic.List[byte];"
-      "for(\$i=0;\$i -lt \$s.Length;\$i+=3){"
-      "if(\$i+2 -lt \$s.Length){"
-      "\$v=\$m[\$s[\$i]]+\$m[\$s[\$i+1]]*44+\$m[\$s[\$i+2]]*1936;"
-      "\$o.Add([byte](\$v -shr 8));\$o.Add([byte](\$v -band 255))"
-      "}else{\$o.Add([byte](\$m[\$s[\$i]]+\$m[\$s[\$i+1]]*44))}};"
-      "[IO.File]::WriteAllBytes(\$p,\$o.ToArray());";
+  /// C# 5 compatible Vendor HID receiver class (`IH.V`) using Windows built-in `hid.dll`,
+  /// `setupapi.dll`, and `kernel32.dll` (zero drivers, zero admin, zero USB Mass Storage).
+  static const String _psVendorHidCSharp =
+      'using System;using System.Text;using System.Runtime.InteropServices;'
+      'namespace IH{public static class V{'
+      '[StructLayout(LayoutKind.Sequential)]struct D{public uint s;public Guid g;public uint f;public IntPtr r;}'
+      '[DllImport("hid.dll")]static extern void HidD_GetHidGuid(out Guid g);'
+      '[DllImport("hid.dll")]static extern bool HidD_GetPreparsedData(IntPtr h,out IntPtr p);'
+      '[DllImport("hid.dll")]static extern bool HidD_FreePreparsedData(IntPtr p);'
+      '[DllImport("hid.dll")]static extern int HidP_GetCaps(IntPtr p,[Out]ushort[] c);'
+      '[DllImport("hid.dll")]static extern bool HidD_GetProductString(IntPtr h,byte[] b,uint l);'
+      '[DllImport("hid.dll")]static extern bool HidD_SetNumInputBuffers(IntPtr h,uint n);'
+      '[DllImport("setupapi.dll",CharSet=CharSet.Unicode)]static extern IntPtr SetupDiGetClassDevsW(ref Guid g,IntPtr e,IntPtr w,uint f);'
+      '[DllImport("setupapi.dll")]static extern bool SetupDiEnumDeviceInterfaces(IntPtr s,IntPtr d,ref Guid g,uint i,ref D o);'
+      '[DllImport("setupapi.dll",CharSet=CharSet.Unicode)]static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr s,ref D d,IntPtr t,uint z,out uint r,IntPtr i);'
+      '[DllImport("setupapi.dll")]static extern bool SetupDiDestroyDeviceInfoList(IntPtr s);'
+      '[DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern IntPtr CreateFileW(string p,uint a,uint sh,IntPtr sc,uint dp,uint fl,IntPtr t);'
+      '[DllImport("kernel32.dll")]static extern bool ReadFile(IntPtr h,byte[] b,uint n,out uint r,IntPtr o);'
+      '[DllImport("kernel32.dll")]static extern bool WriteFile(IntPtr h,byte[] b,uint n,out uint w,IntPtr o);'
+      '[DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);'
+      'public static byte[] Recv(int total){'
+      'IntPtr Z=IntPtr.Zero,M=new IntPtr(-1),h=M;'
+      'Guid g;HidD_GetHidGuid(out g);'
+      'IntPtr s=SetupDiGetClassDevsW(ref g,Z,Z,0x12);'
+      'try{D d=new D();d.s=(uint)Marshal.SizeOf(typeof(D));'
+      'for(uint i=0;SetupDiEnumDeviceInterfaces(s,Z,ref g,i,ref d);i++){'
+      'uint rq=0;SetupDiGetDeviceInterfaceDetailW(s,ref d,Z,0,out rq,Z);if(rq<8)continue;'
+      'IntPtr p=Marshal.AllocHGlobal((int)rq);string path=null;'
+      'try{Marshal.WriteInt32(p,IntPtr.Size==8?8:6);'
+      'if(SetupDiGetDeviceInterfaceDetailW(s,ref d,p,rq,out rq,Z))path=Marshal.PtrToStringUni(new IntPtr(p.ToInt64()+4));}'
+      'finally{Marshal.FreeHGlobal(p);}if(path==null)continue;'
+      'IntPtr c=CreateFileW(path,0xC0000000u,3u,Z,3u,0u,Z);if(c==M)continue;'
+      'IntPtr pp=Z;bool ok=false;'
+      'if(HidD_GetPreparsedData(c,out pp)){ushort[] ca=new ushort[32];HidP_GetCaps(pp,ca);HidD_FreePreparsedData(pp);'
+      'if(ca[1]==0xFF00&&ca[2]==64&&ca[3]==64){byte[] ps=new byte[128];'
+      'if(HidD_GetProductString(c,ps,128)&&Encoding.Unicode.GetString(ps).StartsWith("USB HID Keyboard"))ok=true;}}'
+      'if(ok){h=c;break;}CloseHandle(c);}}finally{SetupDiDestroyDeviceInfoList(s);}'
+      'if(h==M)throw new Exception("IH_HID_NOT_FOUND");'
+      'try{HidD_SetNumInputBuffers(h,512);'
+      'byte[] go=new byte[64];go[0]=6;go[1]=73;go[2]=72;go[3]=71;go[4]=79;'
+      'uint wr=0;WriteFile(h,go,64,out wr,Z);'
+      'byte[] o=new byte[total],rep=new byte[64];int got=0;ushort ex=0;'
+      'while(got<total){uint rd=0;'
+      'if(!ReadFile(h,rep,64,out rd,Z)||rd<8)throw new Exception("READ_ERR");'
+      'if(rep[0]!=6||rep[1]!=73||rep[2]!=72)continue;'
+      'if(rep[3]==1){ushort sq=(ushort)(rep[4]|(rep[5]<<8));int ln=rep[6];'
+      'if(sq!=ex)throw new Exception("SEQ:"+sq+"!="+ex);ex++;'
+      'int tk=Math.Min(ln,total-got);Buffer.BlockCopy(rep,7,o,got,tk);got+=tk;}'
+      'else if(rep[3]==2)break;}return o;}finally{CloseHandle(h);}}}}';
 
-  /// Compact 1-line PowerShell WinForms native Win32 TextBox receiver for 1-shot autonomous spool.
-  /// Receives Zero-Shift Base44 directly into Win32 EDIT (zero ConPTY, zero Shift keys!),
-  /// checks exact length before decoding (no exception spam), measures elapsed time & speed,
-  /// verifies SHA-256, and extracts via built-in `tar -xf`.
+  static String _buildPsVendorHidScript(
+    String outputDir,
+    String sha256Hex,
+    String archiveFileName,
+    int totalBytes, {
+    required bool includeTypeDef,
+  }) {
+    final initPart = includeTypeDef
+        ? "if(-not('IH.V' -as [type])){Add-Type -TypeDefinition '$_psVendorHidCSharp'};"
+        : '';
+    return "$initPart"
+        "\$sw=[Diagnostics.Stopwatch]::StartNew();"
+        "\$p=Join-Path \$PWD '$archiveFileName';"
+        "[IO.File]::WriteAllBytes(\$p,[IH.V]::Recv($totalBytes));"
+        "\$el=[Math]::Round(\$sw.Elapsed.TotalSeconds,2);"
+        "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower();"
+        "if(\$h -eq '$sha256Hex'){"
+        "mkdir -Force '$outputDir'|Out-Null;"
+        "tar -xf \$p -C '$outputDir';rm \$p;"
+        "\$kbps=[Math]::Round($totalBytes/1024/[Math]::Max(0.05,\$sw.Elapsed.TotalSeconds),1);"
+        "echo \"OK_EXTRACTED: $outputDir (\${el}s, $totalBytes B, \${kbps} KB/s)\""
+        "}else{echo \"HASH_MISMATCH: \$h (\${el}s)\"}\n";
+  }
+
+  /// Compact 1-line PowerShell WinForms native Win32 TextBox receiver for pure-keyboard mode.
   static String _buildPsAutonomousPopupSetup(
     String outputDir,
     String sha256Hex,
@@ -607,12 +692,12 @@ class BatchTransferBuilder {
         "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
         "if(\$f.ShowDialog() -eq 'OK'){"
         "\$el=[Math]::Round(\$sw.Elapsed.TotalSeconds,1);"
-        "\$b=\$t.Text;\$s=\$b -replace '\\s','';"
+        "\$s=\$t.Text -replace '\\s','';"
         "if(\$s.Length -ne $expectedChars){"
         "echo \"LEN_MISMATCH: \$(\$s.Length)/$expectedChars (\${el}s)\""
         "}else{"
         "\$p=Join-Path \$PWD '$archiveFileName';"
-        "$_psBase44DecodeToP"
+        "[IO.File]::WriteAllBytes(\$p,[Convert]::FromBase64String(\$s));"
         "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower();"
         "if(\$h -eq '$sha256Hex'){"
         "mkdir -Force '$outputDir'|Out-Null;"
@@ -702,14 +787,14 @@ class BatchTransferBuilder {
     return switch (shell) {
       // Windows 10 1803+ / 11 built-in tar.exe (bsdtar) auto-detects both .tar.bz2 & .tar.gz via `tar -xf`!
       BatchShell.windowsPowerShell =>
-        "\$b=(Get-ChildItem _ih_*.b44|Sort-Object Name|%{Get-Content -Raw \$_})-join ''\n"
+        "\$b=(Get-ChildItem _ih_*.b64|Sort-Object Name|%{Get-Content -Raw \$_})-join ''\n"
             "\$p=Join-Path \$PWD '$archiveFileName'\n"
-            "$_psBase44DecodeToP\n"
+            "[IO.File]::WriteAllBytes(\$p,[Convert]::FromBase64String(\$b))\n"
             "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower()\n"
             "if(\$h -eq '$sha256Hex'){\n"
             "mkdir -Force '$outputDir'|Out-Null\n"
             "tar -xf \$p -C '$outputDir'\n"
-            "rm _ih_*.b44,\$p\n"
+            "rm _ih_*.b64,\$p\n"
             "echo 'OK_EXTRACTED: $outputDir'\n"
             "}else{echo \"HASH_MISMATCH: \$h\"}\n",
 

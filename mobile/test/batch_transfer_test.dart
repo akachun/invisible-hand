@@ -87,9 +87,9 @@ void main() {
       expect(plan.fileCount, 2);
       expect(plan.compressedBytes, lessThan(plan.originalBytes));
 
-      // Reassemble encoded slices -> decode Base44 -> verify SHA-256 -> decompress -> untar
+      // Reassemble encoded slices -> decode Base64 -> verify SHA-256 -> decompress -> untar
       final joined = plan.chunks.map((c) => c.base64Slice).join();
-      final decodedArchive = ZeroShiftBase44.decode(joined);
+      final decodedArchive = base64Decode(joined);
       final actualHash = sha256.convert(decodedArchive).toString();
       expect(actualHash, plan.sha256Hex);
 
@@ -171,9 +171,15 @@ void main() {
             expect(plan.autonomousSetupCommand, isNotNull);
             expect(plan.autonomousSetupCommand, contains('Windows.Forms.TextBox'));
             expect(plan.autonomousSetupCommand, contains('AcceptsReturn=\$false'));
-            expect(plan.autonomousSetupCommand, contains(ZeroShiftBase44.alphabet));
+            expect(plan.autonomousSetupCommand, contains('FromBase64String'));
             expect(plan.autonomousSetupCommand, contains('tar -xf \$p'));
             expect(plan.autonomousSetupCommand, contains(plan.sha256Hex));
+            expect(plan.vendorHidReceiverScript, isNotNull);
+            expect(plan.vendorHidReceiverScript, contains('HidD_GetHidGuid'));
+            expect(plan.vendorHidReceiverScript, contains('IH.V'));
+            expect(plan.vendorHidReceiverScript, contains('tar -xf \$p'));
+            expect(plan.vendorHidQuickScript, isNotNull);
+            expect(plan.vendorHidQuickScript!.length, lessThan(600));
             expect(plan.autonomousBurstPayload, isNotNull);
             expect(plan.autonomousBurstPayload!.endsWith('\n'), isTrue);
             expect(plan.chunks.first.popupSetupCommand, contains('Windows.Forms.TextBox'));
@@ -223,10 +229,10 @@ void main() {
       expect(pkt, equals([0x05, 3, 4, 50, 0x01]));
     });
 
-    test('parses v2 12-byte DongleStatus with 64KB burst spool counters', () {
+    test('parses v2 12-byte DongleStatus with 64KB burst spool & Vendor HID flags', () {
       final status = DongleStatus.fromBytes([
         0x02, // protocol v2
-        0x03, // usbMounted | queueBusy
+        0x1B, // usbMounted | queueBusy | vendorHidEnabled | rawHidActive
         0x00, // leds
         0x00,
         0x00, 0x00, // queueUsed = 0
@@ -235,9 +241,14 @@ void main() {
         0xE0, 0xB1, // burstFree = 45536
       ]);
       expect(status.version, 2);
+      expect(status.vendorHidEnabled, isTrue);
+      expect(status.rawHidActive, isTrue);
       expect(status.burstUsed, 20000);
       expect(status.burstFree, 45536);
       expect(status.totalPendingKeys, 20000);
+
+      final startPkt = IhProtocol.buildStartRawHidControl(0x00012345);
+      expect(startPkt, equals([0x06, 0x45, 0x23, 0x01, 0x00]));
     });
   });
 }

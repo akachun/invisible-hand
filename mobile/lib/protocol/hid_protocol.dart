@@ -27,6 +27,8 @@ class IhProtocol {
   static const int ctrlReleaseAll = 0x03;
   static const int ctrlPingStatus = 0x04;
   static const int ctrlSetBurstTiming = 0x05;
+  static const int ctrlStartRawHid = 0x06;
+  static const int ctrlStopRawHid = 0x07;
   static const int ctrlReboot = 0xFE;
   static const int ctrlEnterBootloader = 0xFF;
 
@@ -84,6 +86,19 @@ class IhProtocol {
       rollover ? burstFlagRollover : 0,
     ]);
   }
+
+  static Uint8List buildStartRawHidControl(int totalBytes) {
+    return Uint8List.fromList([
+      ctrlStartRawHid,
+      totalBytes & 0xFF,
+      (totalBytes >> 8) & 0xFF,
+      (totalBytes >> 16) & 0xFF,
+      (totalBytes >> 24) & 0xFF,
+    ]);
+  }
+
+  static Uint8List buildStopRawHidControl() =>
+      Uint8List.fromList([ctrlStopRawHid]);
 
   static Uint8List buildEnterBootloaderControl() =>
       Uint8List.fromList([ctrlEnterBootloader]);
@@ -168,6 +183,8 @@ class DongleStatus {
     required this.usbMounted,
     required this.queueBusy,
     required this.pairingActive,
+    this.vendorHidEnabled = false,
+    this.rawHidActive = false,
     required this.numLock,
     required this.capsLock,
     required this.scrollLock,
@@ -182,6 +199,8 @@ class DongleStatus {
         usbMounted: false,
         queueBusy: false,
         pairingActive: false,
+        vendorHidEnabled: false,
+        rawHidActive: false,
         numLock: false,
         capsLock: false,
         scrollLock: false,
@@ -206,6 +225,8 @@ class DongleStatus {
       usbMounted: (flags & 0x01) != 0,
       queueBusy: (flags & 0x02) != 0,
       pairingActive: (flags & 0x04) != 0,
+      vendorHidEnabled: (flags & 0x08) != 0,
+      rawHidActive: (flags & 0x10) != 0,
       numLock: (leds & 0x01) != 0,
       capsLock: (leds & 0x02) != 0,
       scrollLock: (leds & 0x04) != 0,
@@ -220,6 +241,8 @@ class DongleStatus {
   final bool usbMounted;
   final bool queueBusy;
   final bool pairingActive;
+  final bool vendorHidEnabled;
+  final bool rawHidActive;
   final bool numLock;
   final bool capsLock;
   final bool scrollLock;

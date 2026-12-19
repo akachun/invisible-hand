@@ -39,6 +39,8 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   DateTime? _transferStartedAt;
   bool _showCommandPreview = false;
   bool _sortBySize = true;
+  bool _useVendorHid = true;
+  bool _vendorHidLoadedInShell = false;
 
   String _formatClock(DateTime t) {
     String two(int n) => n.toString().padLeft(2, '0');
@@ -177,6 +179,78 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
       enterGapMs: _speed.enterGapMs,
     );
     return res.estimatedDuration;
+  }
+
+  /// High-speed Vendor HID Binary Stream (10-30 KB/s, unlimited file size!):
+  /// Types the compact C# `IH.V` receiver once (or quick 380-char invoke if already loaded),
+  /// then streams raw compressed `.tar.bz2`/`.tar.gz` bytes directly over Vendor HID Report ID 6!
+  Future<void> _runVendorHidTransfer() async {
+    final plan = _plan;
+    if (plan == null || !_ctrl.isConnected || _runningBatch) return;
+    final script = _vendorHidLoadedInShell
+        ? plan.vendorHidQuickScript
+        : plan.vendorHidReceiverScript;
+    if (script == null) return;
+
+    final startedAt = DateTime.now();
+    final startLabel = _formatClock(startedAt);
+    setState(() {
+      _runningBatch = true;
+      _batchError = null;
+      _transferStartedAt = startedAt;
+      _initSent = false;
+      _finalized = false;
+      for (final c in plan.chunks) {
+        c.state = BatchChunkState.sending;
+      }
+      _batchStatus = _vendorHidLoadedInShell
+          ? '[$startLabel 시작] 초고속 Vendor HID 바이너리 전송 중 (${BatchTransferBuilder.formatBytes(plan.compressedBytes)})...'
+          : '[$startLabel 시작] 1단계: PowerShell Vendor HID 수신기 로드 중 (~45초) → 완료 즉시 바이너리 고속 전송...';
+    });
+
+    try {
+      final ok = await _ctrl.sendVendorHidBatch(
+        receiverScript: script,
+        binaryData: plan.archiveBytes,
+        ensureEnglish: true,
+      );
+
+      if (!ok) {
+        setState(() {
+          for (final c in plan.chunks) {
+            c.state = BatchChunkState.failed;
+          }
+          _batchError =
+              _ctrl.lastError ?? 'Vendor HID 전송이 중단되었습니다. (보안 정책으로 차단 시 옵션을 끄고 키보드 모드를 사용해 주세요.)';
+        });
+        return;
+      }
+
+      final elapsed = DateTime.now().difference(startedAt);
+      setState(() {
+        _initSent = true;
+        _finalized = true;
+        _vendorHidLoadedInShell = true;
+        for (final c in plan.chunks) {
+          c.state = BatchChunkState.done;
+        }
+        _batchStatus =
+            '[$startLabel 시작 · 총 ${HangulHidEncoder.formatDurationKo(elapsed)} 소요] '
+            'Vendor HID 바이너리 전송 완료! PC에서 "OK_EXTRACTED: ${plan.outputDir}"를 확인하세요.';
+      });
+    } finally {
+      if (mounted) setState(() => _runningBatch = false);
+    }
+  }
+
+  Duration _estimateVendorHidDuration(BatchPlan plan) {
+    final scriptLen = _vendorHidLoadedInShell
+        ? (plan.vendorHidQuickScript?.length ?? 380)
+        : (plan.vendorHidReceiverScript?.length ?? 2800);
+    // Stage-1 typing at 8/10ms (~22ms/char) + ~2s C# compile + BLE/HID binary stream (~10KB/s)
+    final stage1Sec = (scriptLen * 0.022).round() + (_vendorHidLoadedInShell ? 1 : 2);
+    final binarySec = (plan.compressedBytes / 10240).ceil().clamp(1, 3600);
+    return Duration(seconds: stage1Sec + binarySec);
   }
 
   /// Autonomous 64KB Spool Mode: pushes entire script into ESP32-S3 RAM in seconds,
@@ -792,7 +866,58 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               ),
             ),
             const SizedBox(height: 10),
-            const Text('전송 속도 (v0.4.0 Rollover + Zero-Shift)', style: TextStyle(fontSize: 13)),
+            if (_shell == BatchShell.windowsPowerShell) ...[
+              Container(
+                decoration: BoxDecoration(
+                  color: _useVendorHid && _ctrl.supportsVendorHid
+                      ? cs.primaryContainer.withValues(alpha: 0.45)
+                      : cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      dense: true,
+                      value: _useVendorHid,
+                      onChanged: _runningBatch
+                          ? null
+                          : (v) => setState(() => _useVendorHid = v),
+                      title: const Text(
+                        '초고속 Vendor HID 모드 (10~20KB/s · 용량 무제한)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      subtitle: Text(
+                        _ctrl.supportsVendorHid
+                            ? '동글 지원됨 · USB 저장장치/COM 없이 hid.dll로 초고속 바이너리 전송 (차단 PC에서는 끄기)'
+                            : (_ctrl.isConnected
+                                ? '동글에 v0.5.0 펌웨어 업데이트 시 활성화됩니다 (현재는 순수 키보드 모드로 동작)'
+                                : '동글 연결 후 자동 감지됩니다 (보안 차단 PC에서는 끄고 순수 키보드 사용)'),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                    if (_useVendorHid)
+                      CheckboxListTile(
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: _vendorHidLoadedInShell,
+                        onChanged: _runningBatch
+                            ? null
+                            : (v) => setState(
+                                () => _vendorHidLoadedInShell = v ?? false),
+                        title: const Text(
+                          '같은 PowerShell 창에 수신기 이미 로드됨 (2번째 전송부터 ~5초 컷)',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            const Text('전송 속도 (순수 키보드 모드용)', style: TextStyle(fontSize: 13)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -933,6 +1058,21 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               ),
             ],
             const SizedBox(height: 12),
+            if (_useVendorHid &&
+                _ctrl.supportsVendorHid &&
+                plan.vendorHidReceiverScript != null) ...[
+              FilledButton.icon(
+                onPressed: canStart ? _runVendorHidTransfer : null,
+                icon: const Icon(Icons.rocket_launch),
+                label: Text(
+                  '초고속 Vendor HID 전송 (${BatchTransferBuilder.formatBytes(plan.compressedBytes)} · 약 ${HangulHidEncoder.formatDurationKo(_estimateVendorHidDuration(plan))})',
+                ),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             if (_ctrl.supportsAsciiBurst && plan.fitsInDongleSpool) ...[
               FilledButton.icon(
                 onPressed: canStart ? _runAutonomousSpool : null,

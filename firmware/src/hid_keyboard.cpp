@@ -5,6 +5,9 @@
 #include <Arduino.h>
 #include <USB.h>
 #include <USBHIDKeyboard.h>
+#if IH_ENABLE_VENDOR_HID
+#include <USBHIDVendor.h>
+#endif
 #include <tusb.h>
 #include <esp_system.h>
 #include <soc/rtc_cntl_reg.h>
@@ -14,6 +17,9 @@ namespace ih {
 
 namespace {
 USBHIDKeyboard g_usbKeyboard;
+#if IH_ENABLE_VENDOR_HID
+USBHIDVendor g_usbVendor(63, false);
+#endif
 HidKeyboard* g_instance = nullptr;
 
 // Wait until TinyUSB HID endpoint is ready (prevents silent report drops & stuck keys)
@@ -40,10 +46,43 @@ void HidKeyboard::begin(StateCallback onStateChanged) {
     g_usbKeyboard.onEvent(ARDUINO_USB_HID_KEYBOARD_LED_EVENT, ledEventCallback);
 
     g_usbKeyboard.begin();
+#if IH_ENABLE_VENDOR_HID
+    g_usbVendor.onEvent(ARDUINO_USB_HID_VENDOR_OUTPUT_EVENT, vendorOutputCallback);
+    g_usbVendor.begin();
+#endif
 #if IH_DEBUG
     IHSerial.begin();
 #endif
     USB.begin();
+}
+
+void HidKeyboard::setVendorReadyCallback(VendorReadyCallback cb) {
+    onVendorReady_ = cb;
+}
+
+bool HidKeyboard::isVendorHidEnabled() const {
+#if IH_ENABLE_VENDOR_HID
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool HidKeyboard::sendVendorReport(const uint8_t payload[63]) {
+#if IH_ENABLE_VENDOR_HID
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        if (waitHidReady(150)) {
+            if (g_usbVendor.write(payload, 63) == 63) {
+                return true;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    return false;
+#else
+    (void)payload;
+    return false;
+#endif
 }
 
 void HidKeyboard::sendRaw(uint8_t modifiers, uint8_t usageId) {
@@ -130,6 +169,38 @@ void HidKeyboard::ledEventCallback(void* /*arg*/, esp_event_base_t event_base, i
         IH_LOGF("PC Keyboard LEDs updated: 0x%02X (CapsLock=%d)", leds, (leds & LED_BIT_CAPSLOCK) ? 1 : 0);
         if (g_instance->onStateChanged_) g_instance->onStateChanged_();
     }
+}
+
+void HidKeyboard::vendorOutputCallback(void* /*arg*/, esp_event_base_t event_base, int32_t event_id, void* event_data) {
+#if IH_ENABLE_VENDOR_HID
+    if (event_base != ARDUINO_USB_HID_VENDOR_EVENTS ||
+        event_id != ARDUINO_USB_HID_VENDOR_OUTPUT_EVENT ||
+        !g_instance || !event_data) {
+        return;
+    }
+
+    auto* data = static_cast<arduino_usb_hid_vendor_event_data_t*>(event_data);
+    // Drain internal USBHIDVendor rx_queue so it never overflows
+    while (g_usbVendor.available() > 0) {
+        g_usbVendor.read();
+    }
+
+    // Check magic handshake: "IHGO"
+    if (data->len >= 4 &&
+        data->buffer[0] == 'I' &&
+        data->buffer[1] == 'H' &&
+        data->buffer[2] == 'G' &&
+        data->buffer[3] == 'O') {
+        IH_LOGF("Vendor HID handshake 'IHGO' received from PC");
+        if (g_instance->onVendorReady_) {
+            g_instance->onVendorReady_();
+        }
+    }
+#else
+    (void)event_base;
+    (void)event_id;
+    (void)event_data;
+#endif
 }
 
 } // namespace ih

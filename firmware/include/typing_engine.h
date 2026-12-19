@@ -19,8 +19,14 @@ public:
     bool enqueue(const HidAction& action);
     size_t enqueueAsciiText(const uint8_t* data, size_t len);
 
-    // Push pure ASCII bytes into the 64KB autonomous ultra-fast burst spool buffer
+    // Push pure ASCII bytes (or Raw Vendor HID binary bytes) into the 64KB ring buffer
     size_t enqueueAsciiBurst(const uint8_t* data, size_t len);
+
+    // High-speed Vendor HID binary streaming mode (reuses 64KB ring buffer for unlimited size!)
+    void startRawHid(uint32_t totalBytes);
+    void stopRawHid();
+    void notifyVendorPeerReady();
+    bool isRawHidActive() const { return rawHidActive_; }
 
     // Immediately abort current typing, clear BOTH queue & burst spool, and release all keys
     void abort();
@@ -42,7 +48,9 @@ private:
     void workerLoop();
     void executeAction(const HidAction& action);
     void executeBurstByte(uint8_t ch);
+    void processRawHidStream();
     bool popBurstByte(uint8_t* out);
+    size_t popBurstChunk(uint8_t* out, size_t maxLen);
     bool interruptibleDelay(uint32_t ms);
 
     HidKeyboard* keyboard_ = nullptr;
@@ -60,6 +68,12 @@ private:
 
     volatile bool busy_ = false;
     volatile bool abortRequested_ = false;
+    volatile bool rawHidActive_ = false;
+    volatile bool rawHidPeerReady_ = false;
+    volatile uint32_t rawHidExpected_ = 0;
+    volatile uint32_t rawHidSent_ = 0;
+    uint16_t rawHidSeq_ = 0;
+    uint32_t rawHidStartMs_ = 0;
     volatile uint16_t defaultPressMs_ = 12;
     volatile uint16_t defaultGapMs_ = 15;
     volatile uint8_t burstPressMs_ = 6;

@@ -57,6 +57,8 @@ class DongleController extends ChangeNotifier {
   BluetoothCharacteristic? _statusChar;
 
   bool get supportsAsciiBurst => _asciiBurstChar != null;
+  bool get supportsVendorHid =>
+      isConnected && _asciiBurstChar != null && _status.vendorHidEnabled;
 
   DongleStatus _status = DongleStatus.empty();
   DongleStatus get status => _status;
@@ -771,7 +773,9 @@ class DongleController extends ChangeNotifier {
     final deadline = DateTime.now().add(timeout);
     var ticks = 0;
     while (!_abortFlag && isConnected && DateTime.now().isBefore(deadline)) {
-      if (!_status.queueBusy && _status.totalPendingKeys == 0) {
+      if (!_status.queueBusy &&
+          !_status.rawHidActive &&
+          _status.totalPendingKeys == 0) {
         return true;
       }
       if (ticks % 4 == 0 && _controlChar != null) {
@@ -1207,6 +1211,155 @@ class DongleController extends ChangeNotifier {
       if (waitUntilIdle) {
         await _syncDefaultDelaysToDongle();
       }
+      await _setWakelock(false);
+      notifyListeners();
+    }
+  }
+
+  /// High-speed Vendor HID Binary Stream (10-30 KB/s, unlimited file size!):
+  /// 1. Types [receiverScript] via Priority-1 `HID_CMD` at rock-solid 8/10ms into PowerShell.
+  /// 2. Arms `CTRL_START_RAW_HID(binaryData.length)` so once Stage-1 finishes typing and PC
+  ///    sends `"IHGO"` on Vendor HID Report ID 6, the dongle streams raw binary packets.
+  /// 3. Streams raw [binaryData] continuously into `ASCII_BURST` ring buffer with flow control.
+  Future<bool> sendVendorHidBatch({
+    required String receiverScript,
+    required Uint8List binaryData,
+    bool ensureEnglish = true,
+  }) async {
+    if (!isConnected ||
+        _hidCmdChar == null ||
+        _controlChar == null ||
+        _asciiBurstChar == null) {
+      _lastError = 'Vendor HID를 지원하는 동글(v0.5.0+)에 먼저 연결해 주세요.';
+      notifyListeners();
+      return false;
+    }
+    if (binaryData.isEmpty) return true;
+
+    _lastError = null;
+    _abortFlag = false;
+    _isSending = true;
+    _sendProgress = 0.0;
+    notifyListeners();
+
+    await _setWakelock(true);
+    try {
+      // Stage 1: Type compact PowerShell Vendor HID receiver via HID_CMD at safe 8/10ms
+      await _controlChar!.write(
+        IhProtocol.buildSetDelayControl(8, 10),
+        withoutResponse: false,
+      );
+
+      final encoded1 = HangulHidEncoder.encodeText(
+        receiverScript,
+        initialIme: ensureEnglish ? _initialIme : ImeMode.english,
+        imeSwitchKey: _imeSwitchKey,
+        pressMs: 8,
+        gapMs: 10,
+        imeGapMs: _imeGapMs,
+        enterGapMs: 60,
+        ensureCapsOff: _ensureCapsOff,
+        restoreInitialIme: false,
+      );
+
+      final totalUnits = encoded1.ops.length + binaryData.length;
+      _totalJobOps = totalUnits;
+      _sentJobOps = 0;
+      _avgMsPerOp = 0.2;
+      notifyListeners();
+
+      final maxPayload = (_negotiatedMtu - 3).clamp(20, 200);
+      final stage1Chunks = HangulHidEncoder.packIntoChunks(
+        encoded1.ops,
+        maxPayloadBytes: maxPayload,
+        maxOpsPerChunk: 40,
+      );
+
+      var sentUnits = 0;
+      for (final chunk in stage1Chunks) {
+        if (_abortFlag || !isConnected) return false;
+
+        var waitTicks = 0;
+        while (!_abortFlag &&
+            isConnected &&
+            _status.queueFree < chunk.opCount + 64) {
+          if (waitTicks % 4 == 0) {
+            try {
+              await _controlChar!.write(
+                IhProtocol.buildPingStatusControl(),
+                withoutResponse: false,
+              );
+            } catch (_) {}
+          }
+          await Future.delayed(const Duration(milliseconds: 100));
+          waitTicks++;
+        }
+        if (_abortFlag || !isConnected) return false;
+
+        await _hidCmdChar!.write(chunk.payload, withoutResponse: false);
+        sentUnits += chunk.opCount;
+        _sentJobOps = sentUnits;
+        _sendProgress = (sentUnits / totalUnits).clamp(0.0, 1.0);
+        notifyListeners();
+      }
+
+      // Stage 2: Arm Raw Vendor HID mode on dongle (executes strictly AFTER Stage-1 queue drains!)
+      await _controlChar!.write(
+        IhProtocol.buildStartRawHidControl(binaryData.length),
+        withoutResponse: false,
+      );
+
+      // Stage 3: Stream raw binary archive bytes continuously through 64KB ring buffer
+      final maxBurstChunk = (_negotiatedMtu - 3).clamp(20, 220);
+      var offset = 0;
+      while (offset < binaryData.length) {
+        if (_abortFlag || !isConnected) return false;
+
+        final end = (offset + maxBurstChunk > binaryData.length)
+            ? binaryData.length
+            : offset + maxBurstChunk;
+        final slice = binaryData.sublist(offset, end);
+
+        var waitTicks = 0;
+        while (!_abortFlag &&
+            isConnected &&
+            _status.burstFree < slice.length + 1024) {
+          if (waitTicks % 4 == 0) {
+            try {
+              await _controlChar!.write(
+                IhProtocol.buildPingStatusControl(),
+                withoutResponse: false,
+              );
+            } catch (_) {}
+          }
+          await Future.delayed(const Duration(milliseconds: 80));
+          waitTicks++;
+        }
+        if (_abortFlag || !isConnected) return false;
+
+        await _asciiBurstChar!.write(slice, withoutResponse: false);
+        offset = end;
+        sentUnits += slice.length;
+        _sentJobOps = sentUnits;
+        _sendProgress = (sentUnits / totalUnits).clamp(0.0, 1.0);
+        notifyListeners();
+      }
+
+      // Wait for dongle to finish transmitting all packets + EOF to PC
+      await Future.delayed(const Duration(milliseconds: 150));
+      return await waitForDongleIdle(timeout: const Duration(minutes: 5));
+    } catch (e) {
+      _lastError = 'Vendor HID 전송 오류: $e';
+      try {
+        await _controlChar?.write(
+          IhProtocol.buildStopRawHidControl(),
+          withoutResponse: false,
+        );
+      } catch (_) {}
+      return false;
+    } finally {
+      _isSending = false;
+      await _syncDefaultDelaysToDongle();
       await _setWakelock(false);
       notifyListeners();
     }
