@@ -51,11 +51,13 @@ class EncodingResult {
     required this.ops,
     required this.finalIme,
     required this.skippedChars,
+    required this.estimatedDuration,
   });
 
   final List<EncodedHidOp> ops;
   final ImeMode finalIme;
   final int skippedChars;
+  final Duration estimatedDuration;
 }
 
 /// Converts arbitrary Unicode text (Korean Hangul + ASCII) into a stream of
@@ -312,11 +314,72 @@ class HangulHidEncoder {
       switchImeTo(initialIme);
     }
 
+    final estimated = estimateDuration(
+      ops,
+      defaultPressMs: pressMs,
+      defaultGapMs: gapMs,
+    );
+
     return EncodingResult(
       ops: ops,
       finalIme: currentIme,
       skippedChars: skipped,
+      estimatedDuration: estimated,
     );
+  }
+
+  /// Mirrors firmware/src/typing_engine.cpp timing constants (IH_MODIFIER_LEAD_MS=8, TRAIL_MS=5)
+  /// to estimate total physical typing time on the PC.
+  static Duration estimateDuration(
+    List<EncodedHidOp> ops, {
+    required int defaultPressMs,
+    required int defaultGapMs,
+  }) {
+    const modStaggerMs = 13; // 8ms lead + 5ms trail
+    const usbOverheadMs = 1; // ~1ms USB HID polling overhead per op
+    var totalMs = 0;
+
+    for (final op in ops) {
+      final b = op.bytes;
+      if (b.isEmpty) continue;
+      switch (b[0]) {
+        case IhProtocol.opTapKey:
+          final mod = b[1];
+          final usage = b[2];
+          final stagger = (mod != 0 && usage != 0) ? modStaggerMs : 0;
+          totalMs += defaultPressMs + defaultGapMs + stagger + usbOverheadMs;
+        case IhProtocol.opTapKeyEx:
+          final mod = b[1];
+          final usage = b[2];
+          final exPress = b[3] | (b[4] << 8);
+          final exGap = b[5] | (b[6] << 8);
+          final p = exPress > 0 ? exPress : defaultPressMs;
+          final g = exGap > 0 ? exGap : defaultGapMs;
+          final stagger = (mod != 0 && usage != 0) ? modStaggerMs : 0;
+          totalMs += p + g + stagger + usbOverheadMs;
+        case IhProtocol.opDelay:
+          totalMs += b[1] | (b[2] << 8);
+        case IhProtocol.opEnsureCaps:
+          totalMs += 5;
+        default:
+          totalMs += usbOverheadMs;
+      }
+    }
+
+    return Duration(milliseconds: totalMs);
+  }
+
+  /// Formats a duration concisely in Korean (e.g. "약 1초 미만", "약 14초", "약 1분 25초").
+  static String formatDurationKo(Duration duration) {
+    final ms = duration.inMilliseconds;
+    if (ms <= 0) return '0초';
+    if (ms < 1000) return '약 1초 미만';
+    final totalSec = (ms / 1000).ceil();
+    final mins = totalSec ~/ 60;
+    final secs = totalSec % 60;
+    if (mins == 0) return '약 $secs초';
+    if (secs == 0) return '약 $mins분';
+    return '약 $mins분 $secs초';
   }
 
   /// Packs [ops] into BLE write chunks respecting both [maxPayloadBytes] (MTU - 3)

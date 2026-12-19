@@ -52,7 +52,7 @@ def _enter_download_mode(port):
             return new_port
         port = new_port
 
-    # 2) USB-JTAG DTR/RTS reset sequence (keep DTR=True while toggling RTS)
+    # 2) USB-JTAG DTR/RTS reset sequence (proven working on macOS + ESP32-S3)
     try:
         s = serial.Serial(port, 115200, timeout=0.1)
         s.rts = False
@@ -61,11 +61,10 @@ def _enter_download_mode(port):
         s.dtr = True
         s.rts = False
         time.sleep(0.05)
-        s.dtr = True
         s.rts = True
+        s.dtr = False
         time.sleep(0.05)
         s.rts = False
-        time.sleep(0.05)
         s.dtr = False
         s.close()
     except Exception:

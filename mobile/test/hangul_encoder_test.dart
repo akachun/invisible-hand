@@ -163,6 +163,45 @@ void main() {
     });
   });
 
+  group('HangulHidEncoder.estimateDuration & formatDurationKo', () {
+    test('estimates realistic typing duration including modifier stagger', () {
+      // "Ab" -> 'A' (Shift + a: press+gap+13+1) + 'b' (press+gap+1)
+      final res = HangulHidEncoder.encodeText(
+        'Ab',
+        initialIme: ImeMode.english,
+        imeSwitchKey: ImeSwitchKey.winRightAlt,
+        pressMs: 10,
+        gapMs: 20,
+        imeGapMs: 80,
+        enterGapMs: 40,
+      );
+
+      // Op 1 ('A'): 10 + 20 + 13 + 1 = 44ms
+      // Op 2 ('b'): 10 + 20 + 0 + 1 = 31ms
+      expect(res.estimatedDuration.inMilliseconds, 75);
+    });
+
+    test('formats durations cleanly in Korean', () {
+      expect(HangulHidEncoder.formatDurationKo(Duration.zero), '0초');
+      expect(
+        HangulHidEncoder.formatDurationKo(const Duration(milliseconds: 450)),
+        '약 1초 미만',
+      );
+      expect(
+        HangulHidEncoder.formatDurationKo(const Duration(seconds: 14)),
+        '약 14초',
+      );
+      expect(
+        HangulHidEncoder.formatDurationKo(const Duration(seconds: 60)),
+        '약 1분',
+      );
+      expect(
+        HangulHidEncoder.formatDurationKo(const Duration(seconds: 95)),
+        '약 1분 35초',
+      );
+    });
+  });
+
   group('DongleStatus.fromBytes', () {
     test('parses 8-byte status packet accurately', () {
       final status = DongleStatus.fromBytes([

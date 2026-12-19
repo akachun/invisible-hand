@@ -69,6 +69,44 @@ class DongleController extends ChangeNotifier {
   double _sendProgress = 0.0;
   double get sendProgress => _sendProgress;
 
+  int _totalJobOps = 0;
+  int _sentJobOps = 0;
+  double _avgMsPerOp = 35.0;
+
+  /// Estimates encoding stats & duration for [text] using current settings.
+  EncodingResult estimateText(String text) {
+    return HangulHidEncoder.encodeText(
+      text,
+      initialIme: _initialIme,
+      imeSwitchKey: _imeSwitchKey,
+      pressMs: _pressMs,
+      gapMs: _gapMs,
+      imeGapMs: _imeGapMs,
+      enterGapMs: _enterGapMs,
+      ensureCapsOff: _ensureCapsOff,
+      restoreInitialIme: _restoreInitialIme,
+    );
+  }
+
+  /// Live estimated remaining time combining unsent app ops + dongle's queued ops.
+  Duration get estimatedRemainingDuration {
+    final unsentOps =
+        _isSending ? (_totalJobOps - _sentJobOps).clamp(0, _totalJobOps) : 0;
+    final donglePendingOps = _status.queueUsed;
+    final remainingOps = unsentOps + donglePendingOps;
+    if (remainingOps <= 0) return Duration.zero;
+    return Duration(milliseconds: (remainingOps * _avgMsPerOp).round());
+  }
+
+  /// Overall progress (0.0..1.0) reflecting both BLE streaming and dongle typing queue.
+  double get overallTypingProgress {
+    if (_totalJobOps <= 0) return _sendProgress;
+    final unsentOps =
+        _isSending ? (_totalJobOps - _sentJobOps).clamp(0, _totalJobOps) : 0;
+    final remaining = (unsentOps + _status.queueUsed).clamp(0, _totalJobOps);
+    return ((_totalJobOps - remaining) / _totalJobOps).clamp(0.0, 1.0);
+  }
+
   int _negotiatedMtu = 185;
 
   // User-configurable typing settings
@@ -500,6 +538,8 @@ class DongleController extends ChangeNotifier {
     _abortFlag = true;
     _isSending = false;
     _sendProgress = 0.0;
+    _totalJobOps = 0;
+    _sentJobOps = 0;
     notifyListeners();
 
     if (_controlChar != null && _phase == ConnectionPhase.connected) {
@@ -564,6 +604,12 @@ class DongleController extends ChangeNotifier {
 
       var sentOps = 0;
       final totalOps = encoded.ops.length;
+      _totalJobOps = totalOps;
+      _sentJobOps = 0;
+      _avgMsPerOp = totalOps > 0
+          ? (encoded.estimatedDuration.inMilliseconds / totalOps)
+          : (_pressMs + _gapMs + 2).toDouble();
+      notifyListeners();
 
       for (final chunk in chunks) {
         if (_abortFlag || !isConnected) break;
@@ -589,6 +635,7 @@ class DongleController extends ChangeNotifier {
 
         await _hidCmdChar!.write(chunk.payload, withoutResponse: false);
         sentOps += chunk.opCount;
+        _sentJobOps = sentOps;
         _sendProgress = (sentOps / totalOps).clamp(0.0, 1.0);
         notifyListeners();
 

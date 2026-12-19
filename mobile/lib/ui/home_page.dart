@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ble/dongle_controller.dart';
+import '../protocol/hangul_encoder.dart';
 import '../protocol/hid_protocol.dart';
 
 class HomePage extends StatefulWidget {
@@ -13,37 +14,62 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final TextEditingController _textController = TextEditingController();
   bool _showAdvanced = false;
+  String _clipboardPreviewText = '';
 
   DongleController get _ctrl => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ctrl.addListener(_onControllerChanged);
+    _refreshClipboardEstimate();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ctrl.removeListener(_onControllerChanged);
     _textController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshClipboardEstimate();
+    }
   }
 
   void _onControllerChanged() {
     if (mounted) setState(() {});
   }
 
+  Future<void> _refreshClipboardEstimate() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text ?? '';
+      if (mounted && text != _clipboardPreviewText) {
+        setState(() => _clipboardPreviewText = text);
+      }
+    } catch (_) {
+      // Ignore clipboard read errors when clipboard contains non-text content
+    }
+  }
+
   Future<void> _loadClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text ?? '';
+    _clipboardPreviewText = text;
     if (text.isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('클립보드가 비어 있습니다.')),
       );
+      setState(() {});
       return;
     }
     _textController.text = text;
@@ -56,11 +82,13 @@ class _HomePageState extends State<HomePage> {
   Future<void> _sendClipboardNow() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text ?? '';
+    _clipboardPreviewText = text;
     if (text.isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('클립보드가 비어 있습니다.')),
       );
+      setState(() {});
       return;
     }
     _textController.text = text;
@@ -285,6 +313,13 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildTypingCard(ColorScheme cs, bool busy) {
     final canSend = _ctrl.isConnected && !_ctrl.isSending;
+    final clipEstimate = _clipboardPreviewText.isNotEmpty
+        ? _ctrl.estimateText(_clipboardPreviewText)
+        : null;
+    final editorText = _textController.text;
+    final editorEstimate =
+        editorText.isNotEmpty ? _ctrl.estimateText(editorText) : null;
+    final remaining = _ctrl.estimatedRemainingDuration;
 
     return Card(
       elevation: 0,
@@ -319,6 +354,43 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.schedule, size: 15, color: cs.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      clipEstimate != null
+                          ? '클립보드: ${_clipboardPreviewText.length}자 (${clipEstimate.ops.length}키) · 예상 ${HangulHidEncoder.formatDurationKo(clipEstimate.estimatedDuration)}'
+                          : '클립보드 텍스트 없음 (복사 후 새로고침)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: _refreshClipboardEstimate,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.refresh,
+                        size: 16,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _textController,
@@ -332,7 +404,7 @@ class _HomePageState extends State<HomePage> {
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
-                suffixIcon: _textController.text.isNotEmpty
+                suffixIcon: editorText.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear),
                         onPressed: () {
@@ -343,21 +415,50 @@ class _HomePageState extends State<HomePage> {
                     : null,
               ),
             ),
-            if (_ctrl.isSending) ...[
+            if (editorEstimate != null) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(Icons.timer_outlined, size: 14, color: cs.primary),
+                  const SizedBox(width: 5),
+                  Text(
+                    '불러온 텍스트: ${editorText.length}자 (${editorEstimate.ops.length}키) · 예상 소요 ${HangulHidEncoder.formatDurationKo(editorEstimate.estimatedDuration)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: cs.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (busy) ...[
               const SizedBox(height: 10),
-              LinearProgressIndicator(value: _ctrl.sendProgress),
+              LinearProgressIndicator(value: _ctrl.overallTypingProgress),
+              const SizedBox(height: 4),
+              Text(
+                remaining > Duration.zero
+                    ? '타이핑 진행 중... 남은 시간 ${HangulHidEncoder.formatDurationKo(remaining)} (동글 대기 ${_ctrl.status.queueUsed}키)'
+                    : '타이핑 마무리 중...',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
             ],
             const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: FilledButton.tonalIcon(
-                    onPressed: canSend && _textController.text.isNotEmpty
-                        ? () => _ctrl.sendText(_textController.text)
+                    onPressed: canSend && editorText.isNotEmpty
+                        ? () => _ctrl.sendText(editorText)
                         : null,
                     icon: const Icon(Icons.keyboard_return),
                     label: Text(
-                      '입력 텍스트 전송 (${_textController.text.length}자)',
+                      editorEstimate != null
+                          ? '전송 (${HangulHidEncoder.formatDurationKo(editorEstimate.estimatedDuration)})'
+                          : '입력 텍스트 전송',
                     ),
                   ),
                 ),
