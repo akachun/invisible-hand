@@ -430,14 +430,17 @@ class BatchTransferBuilder {
   ) {
     return switch (shell) {
       // Windows 10 1803+ / 11 built-in tar.exe (bsdtar) natively extracts .tar.gz with UTF-8 filenames!
+      // IMPORTANT: .NET [IO.File]::WriteAllBytes does NOT follow PowerShell $PWD on relative paths;
+      // always resolve via (Join-Path $PWD '_ih_out.tgz').
       BatchShell.windowsPowerShell =>
         "\$b=(Get-ChildItem _ih_*.b64|Sort-Object Name|ForEach-Object{Get-Content -Raw \$_})-join '';"
-            "[IO.File]::WriteAllBytes('_ih_out.tgz',[Convert]::FromBase64String(\$b));"
-            "\$h=(Get-FileHash _ih_out.tgz -Algorithm SHA256).Hash.ToLower();"
+            "\$f=Join-Path \$PWD '_ih_out.tgz';"
+            "[IO.File]::WriteAllBytes(\$f,[Convert]::FromBase64String(\$b));"
+            "\$h=(Get-FileHash \$f -Algorithm SHA256).Hash.ToLower();"
             "if(\$h -eq '$sha256Hex'){"
             "New-Item -Force -ItemType Directory '$outputDir'|Out-Null;"
-            "tar -xzf _ih_out.tgz -C '$outputDir';"
-            "Remove-Item _ih_*.b64,_ih_out.tgz;"
+            "tar -xzf \$f -C '$outputDir';"
+            "Remove-Item _ih_*.b64,\$f;"
             "Write-Host 'OK_EXTRACTED: $outputDir'"
             "}else{Write-Host \"HASH_MISMATCH: \$h\"}\n",
 

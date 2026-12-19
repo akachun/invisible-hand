@@ -142,7 +142,8 @@ void main() {
 
         switch (shell) {
           case BatchShell.windowsPowerShell:
-            expect(plan.finalizeCommand, contains('tar -xzf _ih_out.tgz'));
+            expect(plan.finalizeCommand, contains("Join-Path \$PWD '_ih_out.tgz'"));
+            expect(plan.finalizeCommand, contains('tar -xzf \$f'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
           case BatchShell.windowsCmd:
             expect(plan.finalizeCommand, contains('certutil -f -decode'));
