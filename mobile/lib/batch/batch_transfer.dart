@@ -40,30 +40,30 @@ class BatchSpeedProfile {
   /// Enables firmware 1-Key Rollover Pipelining (1 USB report/char instead of 2)
   final bool rollover;
 
-  /// Extreme 1-key rollover speed for Win32 TextBox + Zero-Shift Base44 (~300 chars/s)
+  /// 1-key rollover speed with 4ms hold margin for Win32 TextBox (~190 chars/s)
   static const rolloverTurbo = BatchSpeedProfile(
-    name: '극한 터보 (2ms Rollover)',
-    subtitle: '2/3ms · ~300자/초',
-    pressMs: 2,
-    gapMs: 3,
+    name: '초고속 Rollover (4ms)',
+    subtitle: '4/5ms · ~190자/초',
+    pressMs: 4,
+    gapMs: 5,
     enterGapMs: 50,
     rollover: true,
   );
 
-  /// Recommended 1-key rollover speed for Win32 TextBox / macOS (~220 chars/s, 4.5x faster!)
+  /// Clean full key-up speed for Win32 TextBox + Zero-Shift Base44 (~140 chars/s, 2.8x faster!)
   static const fast = BatchSpeedProfile(
-    name: '초고속 Rollover (기본 추천)',
-    subtitle: '3/4ms · ~220자/초',
-    pressMs: 3,
-    gapMs: 4,
+    name: '고속·안정 (기본 추천)',
+    subtitle: '2/3ms · ~140자/초',
+    pressMs: 2,
+    gapMs: 3,
     enterGapMs: 50,
-    rollover: true,
+    rollover: false,
   );
 
   /// Proven zero-drop standard speed without rollover (works on all firmware versions)
   static const balanced = BatchSpeedProfile(
     name: '표준·무오타 (호환)',
-    subtitle: '6/8ms · ~50자/초',
+    subtitle: '6/8ms · ~60자/초',
     pressMs: 6,
     gapMs: 8,
     enterGapMs: 50,
@@ -72,7 +72,7 @@ class BatchSpeedProfile {
 
   static const safe = BatchSpeedProfile(
     name: '안전 (원격/VDI)',
-    subtitle: '12/16ms · ~30자/초',
+    subtitle: '12/16ms · ~33자/초',
     pressMs: 12,
     gapMs: 16,
     enterGapMs: 80,
@@ -499,7 +499,12 @@ class BatchTransferBuilder {
       finalizeCommand:
           _buildFinalizeCommand(shell, safeDir, sha256Hex, archiveFileName),
       autonomousSetupCommand: isPs
-          ? _buildPsAutonomousPopupSetup(safeDir, sha256Hex, archiveFileName)
+          ? _buildPsAutonomousPopupSetup(
+              safeDir,
+              sha256Hex,
+              archiveFileName,
+              encodedPayload.length,
+            )
           : null,
       autonomousBurstPayload:
           isPs ? _formatPopupBase64Payload(encodedPayload) : null,
@@ -584,13 +589,16 @@ class BatchTransferBuilder {
 
   /// Compact 1-line PowerShell WinForms native Win32 TextBox receiver for 1-shot autonomous spool.
   /// Receives Zero-Shift Base44 directly into Win32 EDIT (zero ConPTY, zero Shift keys!),
-  /// decodes to tar.bz2/tar.gz, verifies SHA-256, and extracts via built-in `tar -xf`.
+  /// checks exact length before decoding (no exception spam), measures elapsed time & speed,
+  /// verifies SHA-256, and extracts via built-in `tar -xf`.
   static String _buildPsAutonomousPopupSetup(
     String outputDir,
     String sha256Hex,
     String archiveFileName,
+    int expectedChars,
   ) {
     return "Add-Type -AssemblyName System.Windows.Forms;"
+        "\$sw=[Diagnostics.Stopwatch]::StartNew();"
         "\$f=New-Object Windows.Forms.Form;\$f.Text='InvisibleHand';\$f.TopMost=\$true;"
         "\$t=New-Object Windows.Forms.TextBox;\$t.Multiline=\$true;\$t.MaxLength=2147483647;"
         "\$t.ScrollBars='Vertical';\$t.AcceptsReturn=\$false;\$t.Dock='Fill';"
@@ -598,14 +606,20 @@ class BatchTransferBuilder {
         "\$f.AcceptButton=\$b;\$f.Controls.Add(\$t);\$f.Controls.Add(\$b);\$f.ActiveControl=\$t;"
         "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
         "if(\$f.ShowDialog() -eq 'OK'){"
-        "\$b=\$t.Text;\$p=Join-Path \$PWD '$archiveFileName';"
+        "\$el=[Math]::Round(\$sw.Elapsed.TotalSeconds,1);"
+        "\$b=\$t.Text;\$s=\$b -replace '\\s','';"
+        "if(\$s.Length -ne $expectedChars){"
+        "echo \"LEN_MISMATCH: \$(\$s.Length)/$expectedChars (\${el}s)\""
+        "}else{"
+        "\$p=Join-Path \$PWD '$archiveFileName';"
         "$_psBase44DecodeToP"
         "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower();"
         "if(\$h -eq '$sha256Hex'){"
         "mkdir -Force '$outputDir'|Out-Null;"
         "tar -xf \$p -C '$outputDir';rm \$p;"
-        "echo 'OK_EXTRACTED: $outputDir'"
-        "}else{echo \"HASH_MISMATCH: \$h\"}}\n";
+        "\$cps=[Math]::Round(\$s.Length/[Math]::Max(0.1,\$sw.Elapsed.TotalSeconds),1);"
+        "echo \"OK_EXTRACTED: $outputDir (\${el}s, \$(\$s.Length) chars, \${cps} c/s)\""
+        "}else{echo \"HASH_MISMATCH: \$h (\${el}s)\"}}}\n";
   }
 
   /// Compact 1-line PowerShell WinForms TextBox receiver for a single resumable chunk file.

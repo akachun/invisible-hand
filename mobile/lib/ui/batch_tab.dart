@@ -36,8 +36,14 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   bool _finalized = false;
   String? _batchStatus;
   String? _batchError;
+  DateTime? _transferStartedAt;
   bool _showCommandPreview = false;
   bool _sortBySize = true;
+
+  String _formatClock(DateTime t) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+  }
 
   void _applyFileSort() {
     if (_sortBySize) {
@@ -179,15 +185,18 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
     final plan = _plan;
     if (plan == null || !_ctrl.isConnected || _runningBatch) return;
 
+    final startedAt = DateTime.now();
+    final startLabel = _formatClock(startedAt);
     setState(() {
       _runningBatch = true;
       _batchError = null;
+      _transferStartedAt = startedAt;
       _initSent = false;
       _finalized = false;
       for (final c in plan.chunks) {
         c.state = BatchChunkState.sending;
       }
-      _batchStatus = '동글 64KB 버퍼로 전체 작업 고속 적재 중...';
+      _batchStatus = '[$startLabel 시작] 동글 64KB 버퍼로 전체 작업 고속 적재 중...';
     });
 
     try {
@@ -233,8 +242,9 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
         for (final c in plan.chunks) {
           c.state = BatchChunkState.done;
         }
+        final loadSec = DateTime.now().difference(startedAt).inSeconds;
         _batchStatus =
-            '동글 64KB 스풀 적재 완료! 이제 폰 화면을 꺼도 동글이 끝까지 단독 타이핑합니다. (완료 시 PC에 "OK_EXTRACTED: ${plan.outputDir}" 출력)';
+            '[$startLabel 시작 · 스풀 적재 ${loadSec}초 완료] 이제 폰 화면을 꺼도 동글이 끝까지 단독 타이핑합니다. (PC 완료 시 소요시간 & 속도 자동 출력)';
       });
     } finally {
       if (mounted) setState(() => _runningBatch = false);
@@ -280,10 +290,13 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
     final plan = _plan;
     if (plan == null || !_ctrl.isConnected || _runningBatch) return;
 
+    final startedAt = DateTime.now();
+    final startLabel = _formatClock(startedAt);
     setState(() {
       _runningBatch = true;
       _batchError = null;
-      _batchStatus = '배치 전송 준비 중...';
+      _transferStartedAt = startedAt;
+      _batchStatus = '[$startLabel 시작] 배치 전송 준비 중...';
       if (!resumeOnly) {
         _initSent = false;
         _finalized = false;
@@ -377,8 +390,9 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
 
       setState(() {
         _finalized = true;
+        final elapsed = DateTime.now().difference(startedAt);
         _batchStatus =
-            '전송 완료! PC 터미널에서 "OK_EXTRACTED: ${plan.outputDir}" 메시지를 확인하세요.';
+            '[$startLabel 시작 · 총 ${HangulHidEncoder.formatDurationKo(elapsed)} 소요] 전송 완료! PC 터미널에서 "OK_EXTRACTED: ${plan.outputDir}" 메시지를 확인하세요.';
       });
     } finally {
       if (mounted) {
@@ -907,9 +921,14 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
               LinearProgressIndicator(value: _ctrl.overallTypingProgress),
               const SizedBox(height: 4),
               Text(
-                _ctrl.status.burstUsed > 0
-                    ? '동글 단독 타이핑 중... 남은 시간 ${HangulHidEncoder.formatDurationKo(_ctrl.estimatedRemainingDuration)} (스풀 잔여 ${_ctrl.status.burstUsed}자)'
-                    : '남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (대기 ${_ctrl.status.totalPendingKeys}키)',
+                () {
+                  final elapsedPrefix = _transferStartedAt == null
+                      ? ''
+                      : '[시작 ${_formatClock(_transferStartedAt!)} · 경과 ${HangulHidEncoder.formatDurationKo(DateTime.now().difference(_transferStartedAt!))}] ';
+                  return _ctrl.status.burstUsed > 0
+                      ? '${elapsedPrefix}동글 단독 타이핑 중... 남은 ${HangulHidEncoder.formatDurationKo(_ctrl.estimatedRemainingDuration)} (잔여 ${_ctrl.status.burstUsed}자)'
+                      : '${elapsedPrefix}남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (대기 ${_ctrl.status.totalPendingKeys}키)';
+                }(),
                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
               ),
             ],

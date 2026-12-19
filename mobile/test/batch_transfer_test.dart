@@ -209,9 +209,9 @@ void main() {
         BatchSpeedProfile.balanced,
       );
 
-      expect(turboEta.inSeconds, lessThan(110));
-      expect(fastEta.inSeconds, lessThan(140));
-      expect(fastEta.inSeconds * 3, lessThan(stdEta.inSeconds));
+      expect(turboEta.inSeconds, lessThan(170));
+      expect(fastEta.inSeconds, lessThan(230));
+      expect(fastEta.inSeconds * 2, lessThan(stdEta.inSeconds));
 
       // Verify 5-byte CTRL_SET_BURST_TIMING packet carries rollover flag
       final pkt = IhProtocol.buildSetBurstTimingControl(
