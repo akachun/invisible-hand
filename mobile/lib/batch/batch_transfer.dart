@@ -40,39 +40,39 @@ class BatchSpeedProfile {
   /// Enables firmware 1-Key Rollover Pipelining (1 USB report/char instead of 2)
   final bool rollover;
 
-  /// 1-key rollover speed with 4ms hold margin for Win32 TextBox (~190 chars/s)
+  /// Fast pure-keyboard speed for zero-repaint StringBuilder popup (~65 chars/s)
   static const rolloverTurbo = BatchSpeedProfile(
-    name: '초고속 Rollover (4ms)',
-    subtitle: '4/5ms · ~190자/초',
+    name: '빠름 (4/5ms)',
+    subtitle: '4/5ms · ~65자/초',
     pressMs: 4,
     gapMs: 5,
-    enterGapMs: 50,
-    rollover: true,
-  );
-
-  /// Clean full key-up speed for Win32 TextBox + Zero-Shift Base44 (~140 chars/s, 2.8x faster!)
-  static const fast = BatchSpeedProfile(
-    name: '고속·안정 (기본 추천)',
-    subtitle: '2/3ms · ~140자/초',
-    pressMs: 2,
-    gapMs: 3,
     enterGapMs: 50,
     rollover: false,
   );
 
-  /// Proven zero-drop standard speed without rollover (works on all firmware versions)
-  static const balanced = BatchSpeedProfile(
-    name: '표준·무오타 (호환)',
-    subtitle: '6/8ms · ~60자/초',
-    pressMs: 6,
-    gapMs: 8,
+  /// Balanced speed for zero-repaint StringBuilder popup / macOS (~50 chars/s)
+  static const fast = BatchSpeedProfile(
+    name: '표준·무오타 (기본 추천)',
+    subtitle: '8/10ms · ~40자/초',
+    pressMs: 8,
+    gapMs: 10,
     enterGapMs: 50,
+    rollover: false,
+  );
+
+  /// Extra-safe timing matching proven v0.2.0 21,000-char zero-drop run (~33 chars/s)
+  static const balanced = BatchSpeedProfile(
+    name: '안정 (v0.2.0 검증)',
+    subtitle: '10/14ms · ~33자/초',
+    pressMs: 10,
+    gapMs: 14,
+    enterGapMs: 60,
     rollover: false,
   );
 
   static const safe = BatchSpeedProfile(
-    name: '안전 (원격/VDI)',
-    subtitle: '12/16ms · ~33자/초',
+    name: '초안전 (원격/VDI)',
+    subtitle: '12/16ms · ~28자/초',
     pressMs: 12,
     gapMs: 16,
     enterGapMs: 80,
@@ -568,17 +568,18 @@ class BatchTransferBuilder {
       }
 
       if (code == 0x0A) {
-        totalMs += 2 + speed.pressMs + speed.enterGapMs;
+        totalMs += 6 + speed.pressMs + speed.enterGapMs;
         prevCode = -1;
       } else if (speed.rollover) {
-        // 1-Key Rollover: 1 USB frame (1ms) + pressMs; extra release + gapMs ONLY on identical key!
+        // 1-Key Rollover: 1 USB frame (~3ms) + pressMs; extra release + gapMs ONLY on identical key!
         if (code == prevCode) {
-          totalMs += 1 + speed.gapMs;
+          totalMs += 3 + speed.gapMs;
         }
-        totalMs += 1 + speed.pressMs;
+        totalMs += 3 + speed.pressMs;
         prevCode = code;
       } else {
-        totalMs += 2 + speed.pressMs + speed.gapMs;
+        // Real Windows USB HID polling observed at ~6ms per down+up report pair
+        totalMs += 6 + speed.pressMs + speed.gapMs;
         prevCode = code;
       }
     }
@@ -594,11 +595,9 @@ class BatchTransferBuilder {
     return lines;
   }
 
-  /// Inserts a space every 76 chars so Win32 EDIT word-wrap stays O(1),
-  /// followed by a single Enter (\n) to trigger Form.AcceptButton and close the popup.
-  /// .NET [Convert]::FromBase64String() natively ignores spaces.
+  /// Pure Base64 payload terminated by a single Enter (\n) for the zero-repaint Form.KeyPress receiver.
   static String _formatPopupBase64Payload(String b64) {
-    return '${_wrapLines(b64, cols: lineWrapCols).join(' ')}\n';
+    return '$b64\n';
   }
 
   /// C# 5 compatible Vendor HID receiver class (`IH.V`) using Windows built-in `hid.dll`,
@@ -675,7 +674,8 @@ class BatchTransferBuilder {
         "}else{echo \"HASH_MISMATCH: \$h (\${el}s)\"}\n";
   }
 
-  /// Compact 1-line PowerShell WinForms native Win32 TextBox receiver for pure-keyboard mode.
+  /// Zero-repaint O(1) PowerShell WinForms KeyPress -> StringBuilder receiver for pure-keyboard mode.
+  /// Eliminates BOTH Windows Terminal ConPTY 4KB drop AND Win32 TextBox O(N^2) repaint slowdown!
   static String _buildPsAutonomousPopupSetup(
     String outputDir,
     String sha256Hex,
@@ -684,15 +684,18 @@ class BatchTransferBuilder {
   ) {
     return "Add-Type -AssemblyName System.Windows.Forms;"
         "\$sw=[Diagnostics.Stopwatch]::StartNew();"
-        "\$f=New-Object Windows.Forms.Form;\$f.Text='InvisibleHand';\$f.TopMost=\$true;"
-        "\$t=New-Object Windows.Forms.TextBox;\$t.Multiline=\$true;\$t.MaxLength=2147483647;"
-        "\$t.ScrollBars='Vertical';\$t.AcceptsReturn=\$false;\$t.Dock='Fill';"
-        "\$b=New-Object Windows.Forms.Button;\$b.Text='OK';\$b.Dock='Bottom';\$b.DialogResult='OK';"
-        "\$f.AcceptButton=\$b;\$f.Controls.Add(\$t);\$f.Controls.Add(\$b);\$f.ActiveControl=\$t;"
-        "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
+        "\$sb=New-Object Text.StringBuilder($expectedChars);"
+        "\$f=New-Object Windows.Forms.Form;\$f.Text='InvisibleHand';\$f.TopMost=\$true;\$f.KeyPreview=\$true;"
+        "\$l=New-Object Windows.Forms.Label;\$l.Text='Receiving 0/$expectedChars...';\$l.Dock='Fill';\$f.Controls.Add(\$l);"
+        "\$f.Add_KeyPress({param(\$o,\$e);\$c=[int]\$e.KeyChar;"
+        "if(\$c -eq 13){\$f.DialogResult='OK';\$f.Close()}"
+        "elseif(\$c -gt 32){[void]\$sb.Append(\$e.KeyChar);"
+        "if(\$sb.Length%500 -eq 0){\$l.Text=\"Receiving \$(\$sb.Length)/$expectedChars...\"}};"
+        "\$e.Handled=\$true});"
+        "\$f.Add_Shown({\$f.Activate()});"
         "if(\$f.ShowDialog() -eq 'OK'){"
         "\$el=[Math]::Round(\$sw.Elapsed.TotalSeconds,1);"
-        "\$s=\$t.Text -replace '\\s','';"
+        "\$s=\$sb.ToString();"
         "if(\$s.Length -ne $expectedChars){"
         "echo \"LEN_MISMATCH: \$(\$s.Length)/$expectedChars (\${el}s)\""
         "}else{"
@@ -707,17 +710,19 @@ class BatchTransferBuilder {
         "}else{echo \"HASH_MISMATCH: \$h (\${el}s)\"}}}\n";
   }
 
-  /// Compact 1-line PowerShell WinForms TextBox receiver for a single resumable chunk file.
+  /// Zero-repaint O(1) PowerShell WinForms KeyPress receiver for a single resumable chunk file.
   static String _buildPsChunkPopupSetup(String fileName) {
     return "Add-Type -AssemblyName System.Windows.Forms;"
-        "\$f=New-Object Windows.Forms.Form;\$f.Text='IH $fileName';\$f.TopMost=\$true;"
-        "\$t=New-Object Windows.Forms.TextBox;\$t.Multiline=\$true;\$t.MaxLength=2147483647;"
-        "\$t.ScrollBars='Vertical';\$t.AcceptsReturn=\$false;\$t.Dock='Fill';"
-        "\$b=New-Object Windows.Forms.Button;\$b.Text='OK';\$b.Dock='Bottom';\$b.DialogResult='OK';"
-        "\$f.AcceptButton=\$b;\$f.Controls.Add(\$t);\$f.Controls.Add(\$b);\$f.ActiveControl=\$t;"
-        "\$f.Add_Shown({\$f.Activate();\$t.Focus()});"
+        "\$sb=New-Object Text.StringBuilder;"
+        "\$f=New-Object Windows.Forms.Form;\$f.Text='IH $fileName';\$f.TopMost=\$true;\$f.KeyPreview=\$true;"
+        "\$l=New-Object Windows.Forms.Label;\$l.Text='Receiving $fileName...';\$l.Dock='Fill';\$f.Controls.Add(\$l);"
+        "\$f.Add_KeyPress({param(\$o,\$e);\$c=[int]\$e.KeyChar;"
+        "if(\$c -eq 13){\$f.DialogResult='OK';\$f.Close()}"
+        "elseif(\$c -gt 32){[void]\$sb.Append(\$e.KeyChar);if(\$sb.Length%500 -eq 0){\$l.Text=\"$fileName: \$(\$sb.Length) chars\"}};"
+        "\$e.Handled=\$true});"
+        "\$f.Add_Shown({\$f.Activate()});"
         "if(\$f.ShowDialog() -eq 'OK'){"
-        "[IO.File]::WriteAllText((Join-Path \$PWD '$fileName'),\$t.Text)}\n";
+        "[IO.File]::WriteAllText((Join-Path \$PWD '$fileName'),\$sb.ToString())}\n";
   }
 
   static String _buildInitCommand(BatchShell shell) {

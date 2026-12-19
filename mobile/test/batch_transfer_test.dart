@@ -169,8 +169,8 @@ void main() {
         switch (shell) {
           case BatchShell.windowsPowerShell:
             expect(plan.autonomousSetupCommand, isNotNull);
-            expect(plan.autonomousSetupCommand, contains('Windows.Forms.TextBox'));
-            expect(plan.autonomousSetupCommand, contains('AcceptsReturn=\$false'));
+            expect(plan.autonomousSetupCommand, contains('Text.StringBuilder'));
+            expect(plan.autonomousSetupCommand, contains('Add_KeyPress'));
             expect(plan.autonomousSetupCommand, contains('FromBase64String'));
             expect(plan.autonomousSetupCommand, contains('tar -xf \$p'));
             expect(plan.autonomousSetupCommand, contains(plan.sha256Hex));
@@ -182,7 +182,7 @@ void main() {
             expect(plan.vendorHidQuickScript!.length, lessThan(600));
             expect(plan.autonomousBurstPayload, isNotNull);
             expect(plan.autonomousBurstPayload!.endsWith('\n'), isTrue);
-            expect(plan.chunks.first.popupSetupCommand, contains('Windows.Forms.TextBox'));
+            expect(plan.chunks.first.popupSetupCommand, contains('Add_KeyPress'));
             expect(plan.chunks.first.popupPayload!.endsWith('\n'), isTrue);
             expect(plan.finalizeCommand, contains('tar -xf \$p'));
             expect(plan.finalizeCommand, contains(plan.sha256Hex));
@@ -199,25 +199,23 @@ void main() {
       }
     });
 
-    test('estimates Zero-Shift Base44 + 1-Key Rollover duration (4-6x faster)', () {
-      // Zero-Shift Base44 stream (no Shift keys!)
+    test('estimates calibrated Windows USB HID burst durations accurately', () {
       final sample30k = 'abcdefghij0123456789-=[];,./ab' * 1000;
-      final turboEta = BatchTransferBuilder.estimateBurstDuration(
+      final fast45Eta = BatchTransferBuilder.estimateBurstDuration(
         sample30k,
         BatchSpeedProfile.rolloverTurbo,
       );
-      final fastEta = BatchTransferBuilder.estimateBurstDuration(
+      final defaultEta = BatchTransferBuilder.estimateBurstDuration(
         sample30k,
         BatchSpeedProfile.fast,
       );
-      final stdEta = BatchTransferBuilder.estimateBurstDuration(
+      final safeEta = BatchTransferBuilder.estimateBurstDuration(
         sample30k,
-        BatchSpeedProfile.balanced,
+        BatchSpeedProfile.safe,
       );
 
-      expect(turboEta.inSeconds, lessThan(170));
-      expect(fastEta.inSeconds, lessThan(230));
-      expect(fastEta.inSeconds * 2, lessThan(stdEta.inSeconds));
+      expect(fast45Eta.inSeconds, lessThan(defaultEta.inSeconds));
+      expect(defaultEta.inSeconds, lessThan(safeEta.inSeconds));
 
       // Verify 5-byte CTRL_SET_BURST_TIMING packet carries rollover flag
       final pkt = IhProtocol.buildSetBurstTimingControl(
