@@ -167,13 +167,77 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _showRenameDongleDialog(
+    String remoteId,
+    String fallbackName,
+  ) async {
+    final currentAlias = _ctrl.aliasForDongle(remoteId) ?? '';
+    final textCtrl = TextEditingController(text: currentAlias);
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('동글 별명 설정'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'ID: $remoteId',
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: textCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: '예: 회사 Windows 동글, 집 Mac 동글',
+                labelText: '별명 (비우면 기본 이름 사용)',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.clear),
+                  onPressed: textCtrl.clear,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(textCtrl.text),
+            child: const Text('저장'),
+          ),
+        ],
+      ),
+    );
+
+    textCtrl.dispose();
+    if (result != null) {
+      await _ctrl.setDongleAlias(remoteId, result);
+    }
+  }
+
   Widget _buildConnectionCard(ColorScheme cs) {
     final phase = _ctrl.phase;
     final connected = _ctrl.isConnected;
+    final connectedId = _ctrl.device?.remoteId.str;
+    final connectedName = connectedId != null
+        ? _ctrl.displayNameForDongle(
+            connectedId,
+            _ctrl.device?.platformName ?? IhProtocol.deviceName,
+          )
+        : IhProtocol.deviceName;
 
     final (statusText, statusColor, statusIcon) = switch (phase) {
       ConnectionPhase.connected => (
-          '동글 연결됨 (${_ctrl.device?.platformName.isNotEmpty == true ? _ctrl.device!.platformName : IhProtocol.deviceName})',
+          '동글 연결됨 ($connectedName)',
           Colors.green,
           Icons.bluetooth_connected,
         ),
@@ -215,6 +279,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+                if (connected && connectedId != null)
+                  IconButton(
+                    tooltip: '동글 별명 설정',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _showRenameDongleDialog(
+                      connectedId,
+                      _ctrl.device?.platformName ?? IhProtocol.deviceName,
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                  ),
                 if (!connected)
                   FilledButton.tonal(
                     onPressed: phase == ConnectionPhase.scanning
@@ -256,24 +330,45 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ],
             if (!connected && _ctrl.scanResults.isNotEmpty) ...[
               const Divider(height: 20),
-              ..._ctrl.scanResults.map(
-                (item) => ListTile(
+              ..._ctrl.scanResults.map((item) {
+                final remoteId = item.device.remoteId.str;
+                final displayName =
+                    _ctrl.displayNameForDongle(remoteId, item.name);
+                final savedOs = _ctrl.savedOsForDongle(remoteId);
+                final osBadge =
+                    savedOs != null ? ' • ${savedOs.label}' : '';
+                return ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.keyboard_alt_outlined),
-                  title: Text(item.name),
+                  title: Text(
+                    displayName,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                   subtitle: Text(
-                    '${item.device.remoteId.str}  •  ${item.rssi} dBm',
+                    '$remoteId • ${item.rssi} dBm$osBadge',
                     style: const TextStyle(fontSize: 12),
                   ),
-                  trailing: FilledButton(
-                    onPressed: phase == ConnectionPhase.connecting
-                        ? null
-                        : () => _ctrl.connectToDevice(item.device),
-                    child: const Text('연결'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: '별명 설정',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            _showRenameDongleDialog(remoteId, item.name),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                      ),
+                      FilledButton(
+                        onPressed: phase == ConnectionPhase.connecting
+                            ? null
+                            : () => _ctrl.connectToDevice(item.device),
+                        child: const Text('연결'),
+                      ),
+                    ],
                   ),
-                ),
-              ),
+                );
+              }),
             ],
           ],
         ),
@@ -622,10 +717,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (_showAdvanced) ...[
               const Divider(),
               DropdownButtonFormField<ImeSwitchKey>(
+                key: ValueKey('${_ctrl.targetOs.name}_${_ctrl.imeSwitchKey.name}'),
                 initialValue: _ctrl.imeSwitchKey,
-                decoration: const InputDecoration(
-                  labelText: '한/영 전환 단축키',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: '${_ctrl.targetOs.label} 한/영 전환 단축키',
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
                 items: ImeSwitchKey.values

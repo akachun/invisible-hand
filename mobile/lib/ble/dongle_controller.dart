@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -39,6 +40,9 @@ class DongleController extends ChangeNotifier {
   static const _prefEnterGapMs = 'ih_enter_gap_ms';
   static const _prefRestoreIme = 'ih_restore_ime';
   static const _prefEnsureCapsOff = 'ih_ensure_caps_off';
+  static const _prefPerOsConfig = 'ih_per_os_config_v1';
+  static const _prefDongleAliases = 'ih_dongle_aliases_v1';
+  static const _prefDongleOsMap = 'ih_dongle_os_map_v1';
 
   ConnectionPhase _phase = ConnectionPhase.disconnected;
   ConnectionPhase get phase => _phase;
@@ -137,8 +141,49 @@ class DongleController extends ChangeNotifier {
   bool _ensureCapsOff = true;
   bool get ensureCapsOff => _ensureCapsOff;
 
+  // Per-OS saved settings so switching Windows <-> macOS never resets user customizations
+  final Map<TargetOs, ImeSwitchKey> _osImeSwitch = {
+    TargetOs.windows: ImeSwitchKey.winRightAlt,
+    TargetOs.macos: ImeSwitchKey.macCapsLock,
+  };
+  final Map<TargetOs, bool> _osEnsureCapsOff = {
+    TargetOs.windows: true,
+    TargetOs.macos: false,
+  };
+  final Map<TargetOs, ImeMode> _osInitialIme = {
+    TargetOs.windows: ImeMode.english,
+    TargetOs.macos: ImeMode.english,
+  };
+
+  // Per-dongle metadata (remoteId -> alias / last used TargetOs)
+  final Map<String, String> _dongleAliases = {};
+  final Map<String, TargetOs> _dongleOsMap = {};
+
   String? _lastDeviceId;
   String? get lastDeviceId => _lastDeviceId;
+
+  String displayNameForDongle(String remoteId, String fallbackName) {
+    final alias = _dongleAliases[remoteId];
+    if (alias != null && alias.trim().isNotEmpty) {
+      return alias.trim();
+    }
+    return fallbackName.isNotEmpty ? fallbackName : IhProtocol.deviceName;
+  }
+
+  String? aliasForDongle(String remoteId) => _dongleAliases[remoteId];
+
+  TargetOs? savedOsForDongle(String remoteId) => _dongleOsMap[remoteId];
+
+  Future<void> setDongleAlias(String remoteId, String alias) async {
+    final trimmed = alias.trim();
+    if (trimmed.isEmpty) {
+      _dongleAliases.remove(remoteId);
+    } else {
+      _dongleAliases[remoteId] = trimmed;
+    }
+    notifyListeners();
+    await _saveSettings();
+  }
 
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
@@ -152,25 +197,93 @@ class DongleController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _lastDeviceId = prefs.getString(_prefLastDeviceId);
 
+    // 1) Load per-OS saved profiles first
+    final perOsRaw = prefs.getString(_prefPerOsConfig);
+    if (perOsRaw != null) {
+      try {
+        final decoded = jsonDecode(perOsRaw) as Map<String, dynamic>;
+        for (final os in TargetOs.values) {
+          final entry = decoded[os.name];
+          if (entry is Map<String, dynamic>) {
+            final imeIdx = entry['imeSwitch'] as int?;
+            if (imeIdx != null &&
+                imeIdx >= 0 &&
+                imeIdx < ImeSwitchKey.values.length) {
+              _osImeSwitch[os] = ImeSwitchKey.values[imeIdx];
+            }
+            final caps = entry['ensureCapsOff'];
+            if (caps is bool) {
+              _osEnsureCapsOff[os] = caps;
+            }
+            final initImeIdx = entry['initialIme'] as int?;
+            if (initImeIdx != null &&
+                initImeIdx >= 0 &&
+                initImeIdx < ImeMode.values.length) {
+              _osInitialIme[os] = ImeMode.values[initImeIdx];
+            }
+          }
+        }
+      } catch (_) {
+        // Ignore malformed legacy prefs
+      }
+    }
+
+    // 2) Load per-dongle aliases and OS mappings
+    final aliasRaw = prefs.getString(_prefDongleAliases);
+    if (aliasRaw != null) {
+      try {
+        final decoded = jsonDecode(aliasRaw) as Map<String, dynamic>;
+        _dongleAliases
+          ..clear()
+          ..addAll(decoded.map((k, v) => MapEntry(k, v.toString())));
+      } catch (_) {}
+    }
+
+    final dongleOsRaw = prefs.getString(_prefDongleOsMap);
+    if (dongleOsRaw != null) {
+      try {
+        final decoded = jsonDecode(dongleOsRaw) as Map<String, dynamic>;
+        _dongleOsMap.clear();
+        decoded.forEach((k, v) {
+          if (v is int && v >= 0 && v < TargetOs.values.length) {
+            _dongleOsMap[k] = TargetOs.values[v];
+          }
+        });
+      } catch (_) {}
+    }
+
+    // 3) Load active TargetOs & apply its remembered profile
     final osIndex = prefs.getInt(_prefTargetOs);
     if (osIndex != null && osIndex >= 0 && osIndex < TargetOs.values.length) {
       _targetOs = TargetOs.values[osIndex];
     }
 
-    final imeKeyIndex = prefs.getInt(_prefImeSwitch);
-    if (imeKeyIndex != null &&
-        imeKeyIndex >= 0 &&
-        imeKeyIndex < ImeSwitchKey.values.length) {
-      _imeSwitchKey = ImeSwitchKey.values[imeKeyIndex];
+    if (perOsRaw != null) {
+      _applyOsProfileToActive(_targetOs);
     } else {
-      _imeSwitchKey = _targetOs.defaultImeKey;
-    }
+      // Migrate legacy single-slot settings cleanly into current OS profile
+      final imeKeyIndex = prefs.getInt(_prefImeSwitch);
+      if (imeKeyIndex != null &&
+          imeKeyIndex >= 0 &&
+          imeKeyIndex < ImeSwitchKey.values.length) {
+        _imeSwitchKey = ImeSwitchKey.values[imeKeyIndex];
+      } else {
+        _imeSwitchKey = _targetOs.defaultImeKey;
+      }
 
-    final initImeIndex = prefs.getInt(_prefInitialIme);
-    if (initImeIndex != null &&
-        initImeIndex >= 0 &&
-        initImeIndex < ImeMode.values.length) {
-      _initialIme = ImeMode.values[initImeIndex];
+      final initImeIndex = prefs.getInt(_prefInitialIme);
+      if (initImeIndex != null &&
+          initImeIndex >= 0 &&
+          initImeIndex < ImeMode.values.length) {
+        _initialIme = ImeMode.values[initImeIndex];
+      }
+
+      _ensureCapsOff =
+          prefs.getBool(_prefEnsureCapsOff) ?? (_targetOs == TargetOs.windows);
+
+      _osImeSwitch[_targetOs] = _imeSwitchKey;
+      _osInitialIme[_targetOs] = _initialIme;
+      _osEnsureCapsOff[_targetOs] = _ensureCapsOff;
     }
 
     _pressMs = prefs.getInt(_prefPressMs) ?? TypingProfile.normal.pressMs;
@@ -179,10 +292,14 @@ class DongleController extends ChangeNotifier {
     _enterGapMs =
         prefs.getInt(_prefEnterGapMs) ?? TypingProfile.normal.enterGapMs;
     _restoreInitialIme = prefs.getBool(_prefRestoreIme) ?? true;
-    _ensureCapsOff =
-        prefs.getBool(_prefEnsureCapsOff) ?? (_targetOs == TargetOs.windows);
 
     notifyListeners();
+  }
+
+  void _applyOsProfileToActive(TargetOs os) {
+    _imeSwitchKey = _osImeSwitch[os] ?? os.defaultImeKey;
+    _ensureCapsOff = _osEnsureCapsOff[os] ?? (os == TargetOs.windows);
+    _initialIme = _osInitialIme[os] ?? ImeMode.english;
   }
 
   Future<void> _saveSettings() async {
@@ -196,24 +313,52 @@ class DongleController extends ChangeNotifier {
     await prefs.setInt(_prefEnterGapMs, _enterGapMs);
     await prefs.setBool(_prefRestoreIme, _restoreInitialIme);
     await prefs.setBool(_prefEnsureCapsOff, _ensureCapsOff);
+
+    final perOsMap = <String, Map<String, dynamic>>{};
+    for (final os in TargetOs.values) {
+      perOsMap[os.name] = {
+        'imeSwitch': (_osImeSwitch[os] ?? os.defaultImeKey).index,
+        'ensureCapsOff': _osEnsureCapsOff[os] ?? (os == TargetOs.windows),
+        'initialIme': (_osInitialIme[os] ?? ImeMode.english).index,
+      };
+    }
+    await prefs.setString(_prefPerOsConfig, jsonEncode(perOsMap));
+    await prefs.setString(_prefDongleAliases, jsonEncode(_dongleAliases));
+    await prefs.setString(
+      _prefDongleOsMap,
+      jsonEncode(_dongleOsMap.map((k, v) => MapEntry(k, v.index))),
+    );
   }
 
   Future<void> setTargetOs(TargetOs os) async {
-    _targetOs = os;
-    _imeSwitchKey = os.defaultImeKey;
-    _ensureCapsOff = (os == TargetOs.windows);
+    if (_targetOs != os) {
+      // Save current OS settings before switching
+      _osImeSwitch[_targetOs] = _imeSwitchKey;
+      _osEnsureCapsOff[_targetOs] = _ensureCapsOff;
+      _osInitialIme[_targetOs] = _initialIme;
+
+      _targetOs = os;
+      _applyOsProfileToActive(os);
+    }
+
+    if (_device != null) {
+      _dongleOsMap[_device!.remoteId.str] = os;
+    }
+
     notifyListeners();
     await _saveSettings();
   }
 
   Future<void> setImeSwitchKey(ImeSwitchKey key) async {
     _imeSwitchKey = key;
+    _osImeSwitch[_targetOs] = key;
     notifyListeners();
     await _saveSettings();
   }
 
   Future<void> setInitialIme(ImeMode mode) async {
     _initialIme = mode;
+    _osInitialIme[_targetOs] = mode;
     notifyListeners();
     await _saveSettings();
   }
@@ -226,6 +371,7 @@ class DongleController extends ChangeNotifier {
 
   Future<void> setEnsureCapsOff(bool value) async {
     _ensureCapsOff = value;
+    _osEnsureCapsOff[_targetOs] = value;
     notifyListeners();
     await _saveSettings();
   }
@@ -449,11 +595,30 @@ class DongleController extends ChangeNotifier {
       }
 
       _phase = ConnectionPhase.connected;
-      _infoMessage = '연결 완료!';
       _lastDeviceId = target.remoteId.str;
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefLastDeviceId, _lastDeviceId!);
+
+      // Auto-apply this dongle's remembered PC OS profile if available,
+      // otherwise remember the currently active OS for this dongle.
+      final rememberedOs = _dongleOsMap[_lastDeviceId!];
+      final label = displayNameForDongle(_lastDeviceId!, target.platformName);
+      if (rememberedOs != null) {
+        if (_targetOs != rememberedOs) {
+          _osImeSwitch[_targetOs] = _imeSwitchKey;
+          _osEnsureCapsOff[_targetOs] = _ensureCapsOff;
+          _osInitialIme[_targetOs] = _initialIme;
+          _targetOs = rememberedOs;
+          _applyOsProfileToActive(rememberedOs);
+          await _saveSettings();
+        }
+        _infoMessage = '$label 연결 완료! (${rememberedOs.label} 설정 자동 적용)';
+      } else {
+        _dongleOsMap[_lastDeviceId!] = _targetOs;
+        await _saveSettings();
+        _infoMessage = '$label 연결 완료!';
+      }
 
       await _syncDefaultDelaysToDongle();
       notifyListeners();
@@ -646,6 +811,8 @@ class DongleController extends ChangeNotifier {
       if (!_abortFlag) {
         if (!_restoreInitialIme) {
           _initialIme = encoded.finalIme;
+          _osInitialIme[_targetOs] = encoded.finalIme;
+          await _saveSettings();
         }
         final skippedNote = encoded.skippedChars > 0
             ? ' (미지원 문자 ${encoded.skippedChars}자 생략)'
