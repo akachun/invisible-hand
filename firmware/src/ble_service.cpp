@@ -123,15 +123,16 @@ void BleService::begin(HidKeyboard* keyboard, TypingEngine* engine) {
     NimBLECharacteristic* textTxChar = service->createCharacteristic(UUID_CHAR_TEXT_TX, SEC_WRITE);
     textTxChar->setCallbacks(new TextTxCallbacks(this));
 
-    NimBLECharacteristic* asciiBurstChar = service->createCharacteristic(UUID_CHAR_ASCII_BURST, SEC_WRITE_NR);
-    asciiBurstChar->setCallbacks(new AsciiBurstCallbacks(this));
-
     NimBLECharacteristic* ctrlChar = service->createCharacteristic(UUID_CHAR_CONTROL, SEC_WRITE);
     ctrlChar->setCallbacks(new ControlCallbacks(this));
 
     statusChar_ = service->createCharacteristic(UUID_CHAR_STATUS, SEC_STATUS);
     StatusPacket initStatus = buildStatusPacket();
     statusChar_->setValue(reinterpret_cast<const uint8_t*>(&initStatus), sizeof(initStatus));
+
+    // Append new characteristics AFTER v1 characteristics so existing ATT handles never shift
+    NimBLECharacteristic* asciiBurstChar = service->createCharacteristic(UUID_CHAR_ASCII_BURST, SEC_WRITE_NR);
+    asciiBurstChar->setCallbacks(new AsciiBurstCallbacks(this));
 
     service->start();
 

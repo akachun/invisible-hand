@@ -36,43 +36,43 @@ class BatchSpeedProfile {
   final int gapMs;
   final int enterGapMs;
 
-  /// Pure USB 1ms HID ACK paced: ~350-400 chars/sec (best for local Windows/Mac)
-  static const extreme = BatchSpeedProfile(
-    name: '극한',
-    subtitle: '0/1ms · ~350자/초',
-    pressMs: 0,
-    gapMs: 1,
-    enterGapMs: 30,
+  /// Fastest mode for CMD / macOS Terminal (no heavy syntax-highlighting overhead)
+  static const ultraFast = BatchSpeedProfile(
+    name: '초고속 (CMD/Mac)',
+    subtitle: '3/3ms · ~100자/초',
+    pressMs: 3,
+    gapMs: 3,
+    enterGapMs: 40,
   );
 
-  /// Recommended ultra-fast pure ASCII burst: ~180-200 chars/sec
-  static const ultraFast = BatchSpeedProfile(
-    name: '초고속',
-    subtitle: '2/2ms · ~180자/초',
-    pressMs: 2,
-    gapMs: 2,
-    enterGapMs: 35,
+  /// Recommended sweet spot for Windows PowerShell (zero Shift bleed, zero drop)
+  static const fast = BatchSpeedProfile(
+    name: '고속 (기본 추천)',
+    subtitle: '4/5ms · ~75자/초',
+    pressMs: 4,
+    gapMs: 5,
+    enterGapMs: 50,
   );
 
   static const balanced = BatchSpeedProfile(
-    name: '표준',
-    subtitle: '4/5ms · ~95자/초',
-    pressMs: 4,
-    gapMs: 5,
-    enterGapMs: 45,
+    name: '안정',
+    subtitle: '6/8ms · ~55자/초',
+    pressMs: 6,
+    gapMs: 8,
+    enterGapMs: 60,
   );
 
   static const safe = BatchSpeedProfile(
     name: '안전 (원격/VDI)',
-    subtitle: '10/14ms · ~40자/초',
+    subtitle: '10/14ms · ~35자/초',
     pressMs: 10,
     gapMs: 14,
-    enterGapMs: 70,
+    enterGapMs: 80,
   );
 
   static const List<BatchSpeedProfile> presets = [
-    extreme,
     ultraFast,
+    fast,
     balanced,
     safe,
   ];
@@ -350,22 +350,47 @@ class BatchTransferBuilder {
     );
   }
 
-  /// Estimates physical typing time using v0.3.0 ASCII_BURST (atomic report, zero Shift stagger).
-  /// Each char = ~2.0ms USB HID hardware ACK (press + release) + pressMs + gapMs.
+  /// Estimates physical typing time mirroring v0.3.2 firmware executeBurstByte():
+  /// - 2ms USB HID ACK cycle (press + release)
+  /// - 4ms Shift-transition settle ONLY when Shift state changes
+  /// - 2ms Shift trailing release on shifted chars
+  /// - 5ms extra margin ONLY on consecutive identical keys
   static Duration estimateBurstDuration(
     String script,
     BatchSpeedProfile speed,
   ) {
-    const usbAckCycleMs = 2; // 1ms press ACK + 1ms release ACK on 1000Hz HID
+    const usbAckCycleMs = 2;
+    const modSettleMs = 4;
+    const shiftTrailMs = 2;
+    const repeatExtraMs = 5;
+
     var totalMs = 0;
+    var prevShifted = false;
+    var prevCode = 0;
+
+    bool isShiftedAscii(int c) {
+      if (c >= 0x41 && c <= 0x5A) return true; // A-Z
+      return const {
+        0x21, 0x40, 0x23, 0x24, 0x25, 0x5E, 0x26, 0x2A, 0x28, 0x29, // !@#$%^&*()
+        0x5F, 0x2B, 0x7B, 0x7D, 0x7C, 0x3A, 0x22, 0x7E, 0x3C, 0x3E, 0x3F,
+      }.contains(c);
+    }
+
     for (var i = 0; i < script.length; i++) {
       final code = script.codeUnitAt(i);
       if (code == 0x0D) continue;
+      final shifted = isShiftedAscii(code);
+      if (code == prevCode) totalMs += repeatExtraMs;
+      if (shifted != prevShifted) totalMs += modSettleMs;
+      if (shifted) totalMs += shiftTrailMs;
+
       if (code == 0x0A) {
         totalMs += usbAckCycleMs + speed.pressMs + speed.enterGapMs;
       } else {
         totalMs += usbAckCycleMs + speed.pressMs + speed.gapMs;
       }
+      prevShifted = shifted;
+      prevCode = code;
     }
     return Duration(milliseconds: totalMs);
   }
@@ -430,19 +455,19 @@ class BatchTransferBuilder {
   ) {
     return switch (shell) {
       // Windows 10 1803+ / 11 built-in tar.exe (bsdtar) natively extracts .tar.gz with UTF-8 filenames!
-      // IMPORTANT: .NET [IO.File]::WriteAllBytes does NOT follow PowerShell $PWD on relative paths;
-      // always resolve via (Join-Path $PWD '_ih_out.tgz').
+      // Split across short lines so PowerShell PSReadLine never chokes on a single huge line,
+      // and always resolve via (Join-Path $PWD '_ih_out.tgz') for .NET WriteAllBytes.
       BatchShell.windowsPowerShell =>
-        "\$b=(Get-ChildItem _ih_*.b64|Sort-Object Name|ForEach-Object{Get-Content -Raw \$_})-join '';"
-            "\$f=Join-Path \$PWD '_ih_out.tgz';"
-            "[IO.File]::WriteAllBytes(\$f,[Convert]::FromBase64String(\$b));"
-            "\$h=(Get-FileHash \$f -Algorithm SHA256).Hash.ToLower();"
-            "if(\$h -eq '$sha256Hex'){"
-            "New-Item -Force -ItemType Directory '$outputDir'|Out-Null;"
-            "tar -xzf \$f -C '$outputDir';"
-            "Remove-Item _ih_*.b64,\$f;"
-            "Write-Host 'OK_EXTRACTED: $outputDir'"
-            "}else{Write-Host \"HASH_MISMATCH: \$h\"}\n",
+        "\$b=(Get-ChildItem _ih_*.b64|Sort-Object Name|%{Get-Content -Raw \$_})-join ''\n"
+            "\$f=Join-Path \$PWD '_ih_out.tgz'\n"
+            "[IO.File]::WriteAllBytes(\$f,[Convert]::FromBase64String(\$b))\n"
+            "\$h=(Get-FileHash \$f -Algorithm SHA256).Hash.ToLower()\n"
+            "if(\$h -eq '$sha256Hex'){\n"
+            "mkdir -Force '$outputDir'|Out-Null\n"
+            "tar -xzf \$f -C '$outputDir'\n"
+            "rm _ih_*.b64,\$f\n"
+            "echo 'OK_EXTRACTED: $outputDir'\n"
+            "}else{echo \"HASH_MISMATCH: \$h\"}\n",
 
       // Pure Windows CMD using built-in certutil.exe + tar.exe
       BatchShell.windowsCmd =>

@@ -586,6 +586,17 @@ class DongleController extends ChangeNotifier {
       }
 
       if (_statusChar != null) {
+        // On iOS, read an encrypted characteristic FIRST so CoreBluetooth triggers
+        // on-demand pairing cleanly before writing to the CCCD descriptor (setNotifyValue).
+        try {
+          final initialBytes = await _statusChar!.read();
+          if (initialBytes.length >= 8) {
+            _status = DongleStatus.fromBytes(initialBytes);
+          }
+        } catch (_) {
+          // Proceed to setNotifyValue even if initial read timed out
+        }
+
         await _statusChar!.setNotifyValue(true);
         await _statusSub?.cancel();
         _statusSub = _statusChar!.onValueReceived.listen((bytes) {
@@ -594,15 +605,6 @@ class DongleController extends ChangeNotifier {
             notifyListeners();
           }
         });
-
-        try {
-          final initialBytes = await _statusChar!.read();
-          if (initialBytes.length >= 8) {
-            _status = DongleStatus.fromBytes(initialBytes);
-          }
-        } catch (_) {
-          // Ignore initial read failure; notifications will arrive shortly
-        }
       }
 
       _phase = ConnectionPhase.connected;

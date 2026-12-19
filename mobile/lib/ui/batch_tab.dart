@@ -28,7 +28,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   List<BatchFileItem> _files = [];
   BatchPlan? _plan;
   BatchShell _shell = BatchShell.windowsPowerShell;
-  BatchSpeedProfile _speed = BatchSpeedProfile.ultraFast;
+  BatchSpeedProfile _speed = BatchSpeedProfile.fast;
   int _chunkSizeChars = BatchTransferBuilder.defaultChunkBase64Chars;
 
   bool _runningBatch = false;

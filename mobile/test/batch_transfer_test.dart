@@ -157,23 +157,22 @@ void main() {
       }
     });
 
-    test('estimates ultra-fast burst duration realistically (28KB under 4 min)',
-        () {
-      // 38,500 chars (~28.2KB archive in Base64)
-      final sample38k = 'A' * 38500;
-      final extremeEta = BatchTransferBuilder.estimateBurstDuration(
-        sample38k,
-        BatchSpeedProfile.extreme,
-      );
+    test('estimates smart burst duration realistically for 38.5k Base64', () {
+      // Realistic mixed-case Base64 (~40% uppercase/shifted)
+      final sample38k = 'Ab1cDe2fGh' * 3850;
       final ultraEta = BatchTransferBuilder.estimateBurstDuration(
         sample38k,
         BatchSpeedProfile.ultraFast,
       );
+      final fastEta = BatchTransferBuilder.estimateBurstDuration(
+        sample38k,
+        BatchSpeedProfile.fast,
+      );
 
-      // extreme (0/1ms + 2ms ACK = 3ms/char): ~115s (< 2 min)
-      expect(extremeEta.inSeconds, lessThan(130));
-      // ultraFast (2/2ms + 2ms ACK = 6ms/char): ~231s (< 4 min)
-      expect(ultraEta.inSeconds, lessThan(250));
+      // Both must be dramatically faster than v0.2.0's 14 min (840s)
+      expect(ultraEta.inSeconds, lessThan(480));
+      expect(fastEta.inSeconds, lessThan(600));
+      expect(ultraEta.inSeconds, lessThan(fastEta.inSeconds));
     });
 
     test('parses v2 12-byte DongleStatus with 64KB burst spool counters', () {

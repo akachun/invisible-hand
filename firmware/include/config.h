@@ -73,15 +73,25 @@
 #endif
 
 #ifndef IH_DEFAULT_BURST_PRESS_MS
-#define IH_DEFAULT_BURST_PRESS_MS 2
+#define IH_DEFAULT_BURST_PRESS_MS 4
 #endif
 
 #ifndef IH_DEFAULT_BURST_GAP_MS
-#define IH_DEFAULT_BURST_GAP_MS 2
+#define IH_DEFAULT_BURST_GAP_MS 5
 #endif
 
 #ifndef IH_DEFAULT_BURST_ENTER_GAP_MS
-#define IH_DEFAULT_BURST_ENTER_GAP_MS 35
+#define IH_DEFAULT_BURST_ENTER_GAP_MS 45
+#endif
+
+// Brief modifier settle time (ms) applied ONLY when Shift state changes in ASCII_BURST
+#ifndef IH_BURST_MOD_SETTLE_MS
+#define IH_BURST_MOD_SETTLE_MS 4
+#endif
+
+// Extra release gap (ms) applied ONLY when the exact same key repeats consecutively (e.g. "00", "AA")
+#ifndef IH_BURST_REPEAT_EXTRA_MS
+#define IH_BURST_REPEAT_EXTRA_MS 5
 #endif
 
 #ifndef IH_DEFAULT_PRESS_MS
