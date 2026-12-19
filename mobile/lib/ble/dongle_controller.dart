@@ -688,6 +688,17 @@ class DongleController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Pings dongle to refresh STATUS immediately (useful right after phone wakes from sleep).
+  Future<void> refreshStatus() async {
+    if (!isConnected || _controlChar == null) return;
+    try {
+      await _controlChar!.write(
+        IhProtocol.buildPingStatusControl(),
+        withoutResponse: false,
+      );
+    } catch (_) {}
+  }
+
   /// Sends a single quick key (Enter, Tab, Esc, Backspace, IME switch, etc.).
   Future<void> sendQuickKey(
     int modifier,

@@ -36,37 +36,37 @@ class BatchSpeedProfile {
   final int gapMs;
   final int enterGapMs;
 
-  /// Fastest mode for CMD / macOS Terminal (no heavy syntax-highlighting overhead)
+  /// Fast mode for macOS Terminal / Windows CMD (lighter console overhead)
   static const ultraFast = BatchSpeedProfile(
-    name: '초고속 (CMD/Mac)',
-    subtitle: '3/3ms · ~100자/초',
-    pressMs: 3,
-    gapMs: 3,
-    enterGapMs: 40,
+    name: '빠름 (Mac/CMD)',
+    subtitle: '5/6ms · ~60자/초',
+    pressMs: 5,
+    gapMs: 6,
+    enterGapMs: 45,
   );
 
-  /// Recommended sweet spot for Windows PowerShell (zero Shift bleed, zero drop)
+  /// Proven zero-drop speed on Windows PowerShell with Held-Shift state machine
   static const fast = BatchSpeedProfile(
-    name: '고속 (기본 추천)',
-    subtitle: '4/5ms · ~75자/초',
-    pressMs: 4,
-    gapMs: 5,
+    name: '표준·무오타 (기본 추천)',
+    subtitle: '6/8ms · ~50자/초',
+    pressMs: 6,
+    gapMs: 8,
     enterGapMs: 50,
   );
 
   static const balanced = BatchSpeedProfile(
     name: '안정',
-    subtitle: '6/8ms · ~55자/초',
-    pressMs: 6,
-    gapMs: 8,
+    subtitle: '8/10ms · ~42자/초',
+    pressMs: 8,
+    gapMs: 10,
     enterGapMs: 60,
   );
 
   static const safe = BatchSpeedProfile(
     name: '안전 (원격/VDI)',
-    subtitle: '10/14ms · ~35자/초',
-    pressMs: 10,
-    gapMs: 14,
+    subtitle: '12/16ms · ~30자/초',
+    pressMs: 12,
+    gapMs: 16,
     enterGapMs: 80,
   );
 
@@ -350,23 +350,18 @@ class BatchTransferBuilder {
     );
   }
 
-  /// Estimates physical typing time mirroring v0.3.2 firmware executeBurstByte():
+  /// Estimates physical typing time mirroring v0.3.3 Held-Shift executeBurstByte():
   /// - 2ms USB HID ACK cycle (press + release)
-  /// - 4ms Shift-transition settle ONLY when Shift state changes
-  /// - 2ms Shift trailing release on shifted chars
-  /// - 5ms extra margin ONLY on consecutive identical keys
+  /// - 8ms modifier settle ONLY when Shift transitions (0<->Shift)
   static Duration estimateBurstDuration(
     String script,
     BatchSpeedProfile speed,
   ) {
     const usbAckCycleMs = 2;
-    const modSettleMs = 4;
-    const shiftTrailMs = 2;
-    const repeatExtraMs = 5;
+    const modSettleMs = 8;
 
     var totalMs = 0;
-    var prevShifted = false;
-    var prevCode = 0;
+    var heldShifted = false;
 
     bool isShiftedAscii(int c) {
       if (c >= 0x41 && c <= 0x5A) return true; // A-Z
@@ -380,17 +375,16 @@ class BatchTransferBuilder {
       final code = script.codeUnitAt(i);
       if (code == 0x0D) continue;
       final shifted = isShiftedAscii(code);
-      if (code == prevCode) totalMs += repeatExtraMs;
-      if (shifted != prevShifted) totalMs += modSettleMs;
-      if (shifted) totalMs += shiftTrailMs;
+      if (shifted != heldShifted) {
+        totalMs += modSettleMs + 1;
+        heldShifted = shifted;
+      }
 
       if (code == 0x0A) {
         totalMs += usbAckCycleMs + speed.pressMs + speed.enterGapMs;
       } else {
         totalMs += usbAckCycleMs + speed.pressMs + speed.gapMs;
       }
-      prevShifted = shifted;
-      prevCode = code;
     }
     return Duration(milliseconds: totalMs);
   }

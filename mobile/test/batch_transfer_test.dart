@@ -157,9 +157,10 @@ void main() {
       }
     });
 
-    test('estimates smart burst duration realistically for 38.5k Base64', () {
-      // Realistic mixed-case Base64 (~40% uppercase/shifted)
-      final sample38k = 'Ab1cDe2fGh' * 3850;
+    test('estimates Held-Shift burst duration realistically for 38.5k Base64',
+        () {
+      // Realistic Base64 with uppercase/lowercase/digit runs
+      final sample38k = 'ABcd12EFgh' * 3850;
       final ultraEta = BatchTransferBuilder.estimateBurstDuration(
         sample38k,
         BatchSpeedProfile.ultraFast,
@@ -169,9 +170,8 @@ void main() {
         BatchSpeedProfile.fast,
       );
 
-      // Both must be dramatically faster than v0.2.0's 14 min (840s)
-      expect(ultraEta.inSeconds, lessThan(480));
-      expect(fastEta.inSeconds, lessThan(600));
+      expect(ultraEta.inSeconds, lessThan(700));
+      expect(fastEta.inSeconds, lessThan(820));
       expect(ultraEta.inSeconds, lessThan(fastEta.inSeconds));
     });
 

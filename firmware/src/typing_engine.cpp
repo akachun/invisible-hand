@@ -205,6 +205,10 @@ void TypingEngine::workerLoop() {
     while (true) {
         // Priority 1: Drain structured HID actions first (e.g. ENSURE_CAPS, IME switch)
         if (xQueueReceive(queue_, &action, 0) == pdTRUE) {
+            if (heldBurstMod_ != 0) {
+                keyboard_->releaseAll();
+                heldBurstMod_ = 0;
+            }
             if (abortRequested_) {
                 abortRequested_ = false;
                 xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
@@ -259,6 +263,7 @@ void TypingEngine::workerLoop() {
                 abortRequested_ = false;
                 xTaskNotifyWait(0, NOTIFY_ABORT_BIT, nullptr, 0);
                 keyboard_->releaseAll();
+                heldBurstMod_ = 0;
                 busy_ = false;
                 burstSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();
@@ -268,8 +273,7 @@ void TypingEngine::workerLoop() {
             ++burstSinceNotify;
             if (uxQueueMessagesWaiting(queue_) == 0 && getBurstUsed() == 0) {
                 keyboard_->releaseAll();
-                lastBurstMod_ = 0;
-                lastBurstUsage_ = 0;
+                heldBurstMod_ = 0;
                 busy_ = false;
                 burstSinceNotify = 0;
                 if (onStatusChanged_) onStatusChanged_();
@@ -281,10 +285,9 @@ void TypingEngine::workerLoop() {
         }
 
         // Nothing pending: sleep cleanly until work or abort arrives
-        if (busy_) {
+        if (busy_ || heldBurstMod_ != 0) {
             keyboard_->releaseAll();
-            lastBurstMod_ = 0;
-            lastBurstUsage_ = 0;
+            heldBurstMod_ = 0;
             busy_ = false;
             if (onStatusChanged_) onStatusChanged_();
         }
@@ -293,6 +296,7 @@ void TypingEngine::workerLoop() {
         if (notified & NOTIFY_ABORT_BIT) {
             abortRequested_ = false;
             keyboard_->releaseAll();
+            heldBurstMod_ = 0;
         }
     }
 }
@@ -319,51 +323,42 @@ void TypingEngine::executeBurstByte(uint8_t ch) {
         return;
     }
 
-    // 1) If the exact same physical key repeats (e.g. "00" in _ih_006 or "AA"),
-    // add brief extra release margin so Windows never merges double strokes.
-    if (key.usage == lastBurstUsage_ && lastBurstUsage_ != 0) {
-        if (!interruptibleDelay(IH_BURST_REPEAT_EXTRA_MS)) {
+    // Held-Shift state machine:
+    // - Keeps Shift held down across consecutive shifted chars (fast, zero redundant toggles)
+    // - Applies a full 8ms settle ONLY when Shift transitions (0->Shift or Shift->0)
+    //   so Windows NEVER bleeds Shift into adjacent digits/quotes ('2'->'@', '\''->'"').
+    if (key.mod != heldBurstMod_) {
+        if (heldBurstMod_ != 0) {
             keyboard_->releaseAll();
-            return;
+            heldBurstMod_ = 0;
+            if (!interruptibleDelay(IH_BURST_MOD_SETTLE_MS)) return;
         }
-    }
-
-    // 2) Smart modifier settle: ONLY when Shift state transitions (0->Shift or Shift->0),
-    // add brief settle so Windows never bleeds Shift into adjacent digits (e.g. '2' -> '@').
-    if (key.mod != lastBurstMod_) {
         if (key.mod != 0) {
             keyboard_->sendRaw(key.mod, 0);
-        } else {
-            keyboard_->releaseAll();
-        }
-        if (!interruptibleDelay(IH_BURST_MOD_SETTLE_MS)) {
-            keyboard_->releaseAll();
-            return;
+            heldBurstMod_ = key.mod;
+            if (!interruptibleDelay(IH_BURST_MOD_SETTLE_MS)) {
+                keyboard_->releaseAll();
+                heldBurstMod_ = 0;
+                return;
+            }
         }
     }
 
-    keyboard_->sendRaw(key.mod, key.usage);
+    // Press key with modifier already settled
+    keyboard_->sendRaw(heldBurstMod_, key.usage);
     if (burstPressMs_ > 0 && !interruptibleDelay(burstPressMs_)) {
         keyboard_->releaseAll();
+        heldBurstMod_ = 0;
         return;
     }
 
-    // If Shift was held, release key first then release Shift to prevent trailing bleed
-    if (key.mod != 0) {
-        keyboard_->sendRaw(key.mod, 0);
-        if (!interruptibleDelay(2)) {
-            keyboard_->releaseAll();
-            return;
-        }
-    }
-    keyboard_->releaseAll();
-
-    lastBurstMod_   = key.mod;
-    lastBurstUsage_ = key.usage;
+    // Release ONLY the character key while preserving heldBurstMod_ for the next character
+    keyboard_->sendRaw(heldBurstMod_, 0);
 
     uint8_t gap = (ch == '\n') ? burstEnterGapMs_ : burstGapMs_;
-    if (gap > 0) {
-        interruptibleDelay(gap);
+    if (gap > 0 && !interruptibleDelay(gap)) {
+        keyboard_->releaseAll();
+        heldBurstMod_ = 0;
     }
 }
 

@@ -62,11 +62,10 @@ private:
     volatile bool abortRequested_ = false;
     volatile uint16_t defaultPressMs_ = 12;
     volatile uint16_t defaultGapMs_ = 15;
-    volatile uint8_t burstPressMs_ = 4;
-    volatile uint8_t burstGapMs_ = 5;
-    volatile uint8_t burstEnterGapMs_ = 45;
-    uint8_t lastBurstMod_ = 0;
-    uint8_t lastBurstUsage_ = 0;
+    volatile uint8_t burstPressMs_ = 6;
+    volatile uint8_t burstGapMs_ = 8;
+    volatile uint8_t burstEnterGapMs_ = 50;
+    uint8_t heldBurstMod_ = 0;
 };
 
 } // namespace ih
