@@ -1,0 +1,109 @@
+#include "hid_keyboard.h"
+#include "config.h"
+#include "protocol.h"
+
+#include <Arduino.h>
+#include <USB.h>
+#include <USBHIDKeyboard.h>
+#include <esp_system.h>
+#include <soc/rtc_cntl_reg.h>
+#include <soc/soc.h>
+
+namespace ih {
+
+namespace {
+USBHIDKeyboard g_usbKeyboard;
+HidKeyboard* g_instance = nullptr;
+} // namespace
+
+void HidKeyboard::begin(StateCallback onStateChanged) {
+    g_instance = this;
+    onStateChanged_ = onStateChanged;
+
+    USB.manufacturerName(IH_USB_MANUFACTURER);
+    USB.productName(IH_USB_PRODUCT_NAME);
+
+    USB.onEvent(usbEventCallback);
+    g_usbKeyboard.onEvent(ARDUINO_USB_HID_KEYBOARD_LED_EVENT, ledEventCallback);
+
+    g_usbKeyboard.begin();
+#if IH_DEBUG
+    IHSerial.begin();
+#endif
+    USB.begin();
+}
+
+void HidKeyboard::sendRaw(uint8_t modifiers, uint8_t usageId) {
+    KeyReport report = {};
+    report.modifiers = modifiers;
+    report.reserved  = 0;
+    report.keys[0]   = usageId;
+    g_usbKeyboard.sendReport(&report);
+}
+
+void HidKeyboard::releaseAll() {
+    KeyReport report = {};
+    g_usbKeyboard.sendReport(&report);
+}
+
+bool HidKeyboard::isUsbMounted() const {
+    return usbMounted_ || static_cast<bool>(USB);
+}
+
+uint8_t HidKeyboard::getLedState() const {
+    return ledState_;
+}
+
+bool HidKeyboard::isCapsLockOn() const {
+    return (ledState_ & LED_BIT_CAPSLOCK) != 0;
+}
+
+void HidKeyboard::enterBootloader() {
+    IH_LOGF("Rebooting into USB ROM Download Mode...");
+    delay(100);
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    esp_restart();
+}
+
+// Callback handlers using g_instance singleton above
+
+void HidKeyboard::usbEventCallback(void* /*arg*/, esp_event_base_t event_base, int32_t event_id, void* /*event_data*/) {
+    if (event_base != ARDUINO_USB_EVENTS || !g_instance) {
+        return;
+    }
+
+    switch (event_id) {
+        case ARDUINO_USB_STARTED_EVENT:
+        case ARDUINO_USB_RESUME_EVENT:
+            g_instance->usbMounted_ = true;
+            IH_LOGF("USB HID Host Mounted/Resumed");
+            if (g_instance->onStateChanged_) g_instance->onStateChanged_();
+            break;
+        case ARDUINO_USB_STOPPED_EVENT:
+        case ARDUINO_USB_SUSPEND_EVENT:
+            g_instance->usbMounted_ = false;
+            IH_LOGF("USB HID Host Unmounted/Suspended");
+            if (g_instance->onStateChanged_) g_instance->onStateChanged_();
+            break;
+        default:
+            break;
+    }
+}
+
+void HidKeyboard::ledEventCallback(void* /*arg*/, esp_event_base_t event_base, int32_t event_id, void* event_data) {
+    if (event_base != ARDUINO_USB_HID_KEYBOARD_EVENTS ||
+        event_id != ARDUINO_USB_HID_KEYBOARD_LED_EVENT ||
+        !g_instance || !event_data) {
+        return;
+    }
+
+    auto* data = static_cast<arduino_usb_hid_keyboard_event_data_t*>(event_data);
+    uint8_t leds = data->leds;
+    if (g_instance->ledState_ != leds) {
+        g_instance->ledState_ = leds;
+        IH_LOGF("PC Keyboard LEDs updated: 0x%02X (CapsLock=%d)", leds, (leds & LED_BIT_CAPSLOCK) ? 1 : 0);
+        if (g_instance->onStateChanged_) g_instance->onStateChanged_();
+    }
+}
+
+} // namespace ih

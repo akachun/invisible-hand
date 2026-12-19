@@ -1,0 +1,90 @@
+#pragma once
+
+#include <stdint.h>
+
+namespace ih {
+
+// ---------------------------------------------------------------------------
+// Protocol Version & BLE GATT UUIDs
+// ---------------------------------------------------------------------------
+constexpr uint8_t PROTOCOL_VERSION = 0x01;
+
+constexpr const char* UUID_SERVICE      = "7a5c0001-4b3e-4f1a-9c2d-8e7b6a5d4c3b";
+constexpr const char* UUID_CHAR_HID_CMD = "7a5c0002-4b3e-4f1a-9c2d-8e7b6a5d4c3b";
+constexpr const char* UUID_CHAR_TEXT_TX = "7a5c0003-4b3e-4f1a-9c2d-8e7b6a5d4c3b";
+constexpr const char* UUID_CHAR_CONTROL = "7a5c0004-4b3e-4f1a-9c2d-8e7b6a5d4c3b";
+constexpr const char* UUID_CHAR_STATUS  = "7a5c0005-4b3e-4f1a-9c2d-8e7b6a5d4c3b";
+
+// ---------------------------------------------------------------------------
+// HID_CMD Opcodes
+// ---------------------------------------------------------------------------
+enum HidOpcode : uint8_t {
+    OP_TAP_KEY     = 0x01, // <mod:u8> <usage:u8>
+    OP_TAP_KEY_EX  = 0x02, // <mod:u8> <usage:u8> <press_ms:u16_le> <gap_ms:u16_le>
+    OP_DELAY       = 0x03, // <ms:u16_le>
+    OP_KEY_DOWN    = 0x04, // <mod:u8> <usage:u8>
+    OP_RELEASE_ALL = 0x05, // (no payload)
+    OP_ENSURE_CAPS = 0x06, // <target:u8> (0 = off, 1 = on)
+};
+
+// ---------------------------------------------------------------------------
+// CONTROL Opcodes (Immediate, out-of-band)
+// ---------------------------------------------------------------------------
+enum ControlOpcode : uint8_t {
+    CTRL_ABORT            = 0x01,
+    CTRL_SET_DELAY        = 0x02, // <press_ms:u16_le> <gap_ms:u16_le>
+    CTRL_RELEASE_ALL      = 0x03,
+    CTRL_PING_STATUS      = 0x04,
+    CTRL_REBOOT           = 0xFE,
+    CTRL_ENTER_BOOTLOADER = 0xFF,
+};
+
+// ---------------------------------------------------------------------------
+// Status Flags & LED Bits
+// ---------------------------------------------------------------------------
+constexpr uint8_t STATUS_FLAG_USB_MOUNTED    = 0x01;
+constexpr uint8_t STATUS_FLAG_QUEUE_BUSY     = 0x02;
+constexpr uint8_t STATUS_FLAG_PAIRING_ACTIVE = 0x04;
+
+constexpr uint8_t LED_BIT_NUMLOCK    = 0x01;
+constexpr uint8_t LED_BIT_CAPSLOCK   = 0x02;
+constexpr uint8_t LED_BIT_SCROLLLOCK = 0x04;
+constexpr uint8_t LED_BIT_COMPOSE    = 0x08;
+constexpr uint8_t LED_BIT_KANA       = 0x10;
+
+// Common HID Usage IDs
+constexpr uint8_t HID_USAGE_CAPSLOCK = 0x39;
+constexpr uint8_t HID_USAGE_HANGUL   = 0x90;
+constexpr uint8_t HID_USAGE_HANJA    = 0x91;
+
+// ---------------------------------------------------------------------------
+// Internal Action Struct (Queued in FreeRTOS)
+// ---------------------------------------------------------------------------
+struct HidAction {
+    uint8_t  op;       // HidOpcode
+    uint8_t  mod;      // HID modifier bitmask (or target for OP_ENSURE_CAPS)
+    uint8_t  usage;    // HID Usage ID (0x00..0xFF)
+    uint8_t  reserved;
+    uint16_t press_ms; // Explicit press_ms (or delay_ms for OP_DELAY; 0 = use default)
+    uint16_t gap_ms;   // Explicit gap_ms (0 = use default)
+};
+
+// ---------------------------------------------------------------------------
+// 8-byte STATUS Notification Payload
+// ---------------------------------------------------------------------------
+struct __attribute__((packed)) StatusPacket {
+    uint8_t  version;
+    uint8_t  flags;
+    uint8_t  hid_leds;
+    uint8_t  reserved;
+    uint16_t queue_used;
+    uint16_t queue_free;
+};
+
+static_assert(sizeof(StatusPacket) == 8, "StatusPacket must be exactly 8 bytes");
+
+inline uint16_t readU16LE(const uint8_t* p) {
+    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
+}
+
+} // namespace ih

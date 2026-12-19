@@ -1,0 +1,11 @@
+# PlatformIO
+.pio/
+firmware/.pio/
+firmware/include/config_local.h
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

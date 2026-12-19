@@ -1,0 +1,13 @@
+#pragma once
+
+// Copy this file to `config_local.h` (git-ignored) to customize your dongle identity & passkey.
+
+// Advertised BLE device name
+#define IH_BLE_DEVICE_NAME "InvisibleHand"
+
+// 6-digit BLE Passkey for pairing (CHANGE THIS BEFORE RELEASE BUILD!)
+#define IH_BLE_PASSKEY 482910
+
+// USB HID Descriptor Strings shown to PC
+#define IH_USB_MANUFACTURER "Generic"
+#define IH_USB_PRODUCT_NAME "USB HID Keyboard"
