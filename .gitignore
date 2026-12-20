@@ -9,3 +9,7 @@ firmware/include/config_local.h
 # IDE
 .vscode/
 .idea/
+
+# Python bytecode
+__pycache__/
+*.pyc
