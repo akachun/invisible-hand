@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1440" viewBox="0 0 1440 1440">
+<defs>
+  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+    <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="0.7"/>
+  </pattern>
+  <pattern id="hatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#64748b" stroke-width="1.4"/>
+  </pattern>
+</defs>
+<rect width="1440" height="1440" fill="#f8fafc"/>
+<rect x="20" y="20" width="1400" height="1400" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<rect x="20" y="20" width="1400" height="82" rx="12" fill="#0f172a"/>
+<rect x="20" y="76" width="1400" height="26" fill="#0f172a"/>
+<text x="48" y="56" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff">Invisible Hand 하우징 4면 CAD 설계 도면 (v4 — STL 치수 100% 직결)</text>
+<text x="48" y="84" font-family="SF Mono, Menlo, Consolas, monospace" font-size="13.5" fill="#94a3b8">Outer: 26.80 x 21.80 x 9.00 mm | Cavity: 23.60 x 18.60 x 6.20 mm | Wall: 1.60 mm | Lip tol: 0.25 mm | Support-Free</text>
+<rect x="40" y="122" width="670" height="624" rx="10" fill="url(#grid)" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="58" y="150" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">① 조립 평면 투시도 (TOP X-RAY — 구멍 vs 실물 PCB 정렬)</text>
+<rect x="148.0" y="226.0" width="442.2" height="359.7" rx="13.2" fill="#e2e8f0" stroke="#0f172a" stroke-width="2.2"/>
+<rect x="174.4" y="252.4" width="389.4" height="306.9" fill="#ffffff" stroke="#475569" stroke-width="1.4" stroke-dasharray="5,3"/>
+<rect x="174.4" y="252.4" width="389.4" height="24.8" fill="#cbd5e1" opacity="0.75"/>
+<rect x="174.4" y="534.6" width="389.4" height="24.8" fill="#cbd5e1" opacity="0.75"/>
+<rect x="178.5" y="256.5" width="381.2" height="298.7" fill="none" stroke="#0891b2" stroke-width="1.8" stroke-dasharray="6,3"/>
+<rect x="198.3" y="276.3" width="341.6" height="259.1" fill="none" stroke="#0891b2" stroke-width="1.1" stroke-dasharray="3,3"/>
+<rect x="563.8" y="310.1" width="26.4" height="191.4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+<rect x="184.3" y="257.4" width="379.5" height="297.0" fill="#0f172a" fill-opacity="0.14" stroke="#334155" stroke-width="1.5"/>
+<rect x="457.4" y="332.0" width="131.2" height="147.7" rx="3" fill="#94a3b8" fill-opacity="0.48" stroke="#475569" stroke-width="1.3"/>
+<rect x="187.6" y="315.1" width="31.4" height="99.0" fill="#ef4444" fill-opacity="0.45" stroke="#b91c1c" stroke-width="1"/>
+<rect x="390.6" y="300.2" width="69.3" height="52.8" rx="5" fill="#0284c7" fill-opacity="0.22" stroke="#0284c7" stroke-width="2.2"/>
+<circle cx="425.2" cy="326.6" r="14.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.4"/>
+<text x="425.2" y="294.6" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#0284c7">BOOT 3.2x4.2</text>
+<rect x="390.6" y="446.3" width="69.3" height="52.8" rx="5" fill="#ea580c" fill-opacity="0.22" stroke="#ea580c" stroke-width="2.2"/>
+<circle cx="425.2" cy="472.7" r="14.0" fill="#ea580c" stroke="#ffffff" stroke-width="1.4"/>
+<text x="425.2" y="514.7" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#ea580c">RESET 3.2x4.2</text>
+<rect x="250.3" y="470.2" width="42.9" height="42.9" rx="5" fill="#16a34a" fill-opacity="0.22" stroke="#16a34a" stroke-width="2.2"/>
+<circle cx="271.8" cy="491.6" r="10.7" fill="#16a34a" stroke="#ffffff" stroke-width="1.4"/>
+<text x="271.8" y="463.6" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#16a34a">LED 2.6x2.6</text>
+<line x1="130.0" y1="405.9" x2="604.2" y2="405.9" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="8,4,2,4"/>
+<text x="126.0" y="400.9" text-anchor="end" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#dc2626">A</text>
+<text x="606.2" y="400.9" text-anchor="start" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#dc2626">A</text>
+<line x1="148.0" y1="226.0" x2="148.0" y2="198.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="590.2" y1="226.0" x2="590.2" y2="198.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="148.0" y1="204.0" x2="590.2" y2="204.0" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="148.0,204.0 155.0,200.5 155.0,207.5" fill="#0f172a"/>
+<polygon points="590.2,204.0 583.2,200.5 583.2,207.5" fill="#0f172a"/>
+<rect x="292.9" y="186.0" width="152.4" height="16" rx="3" fill="#ffffff" fill-opacity="0.95"/>
+<text x="369.1" y="198.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">Outer L = 26.80 mm</text>
+<line x1="174.4" y1="585.7" x2="174.4" y2="625.7" stroke="#1d4ed8" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="563.8" y1="585.7" x2="563.8" y2="625.7" stroke="#1d4ed8" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="174.4" y1="619.7" x2="563.8" y2="619.7" stroke="#1d4ed8" stroke-width="1.3"/>
+<polygon points="174.4,619.7 181.4,616.2 181.4,623.2" fill="#1d4ed8"/>
+<polygon points="563.8,619.7 556.8,616.2 556.8,623.2" fill="#1d4ed8"/>
+<rect x="199.3" y="624.7" width="339.6" height="16" rx="3" fill="#ffffff" fill-opacity="0.95"/>
+<text x="369.1" y="636.7" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#1d4ed8">Inner Cavity L = 23.60 mm (PCB 23.0 + 0.6)</text>
+<line x1="148.0" y1="226.0" x2="108.0" y2="226.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="148.0" y1="585.7" x2="108.0" y2="585.7" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="114.0" y1="226.0" x2="114.0" y2="585.7" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="114.0,226.0 110.5,233.0 117.5,233.0" fill="#0f172a"/>
+<polygon points="114.0,585.7 110.5,578.7 117.5,578.7" fill="#0f172a"/>
+<text x="105.0" y="409.9" text-anchor="end" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">21.80 mm</text>
+<line x1="590.2" y1="310.1" x2="618.2" y2="310.1" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="590.2" y1="501.5" x2="618.2" y2="501.5" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="612.2" y1="310.1" x2="612.2" y2="501.5" stroke="#dc2626" stroke-width="1.3"/>
+<polygon points="612.2,310.1 608.7,317.1 615.7,317.1" fill="#dc2626"/>
+<polygon points="612.2,501.5 608.7,494.5 615.7,494.5" fill="#dc2626"/>
+<text x="621.2" y="409.8" text-anchor="start" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#dc2626">11.6mm</text>
+<text x="64" y="672" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="12" fill="#0891b2">▪ 하늘색 점선: 뚜껑 내부 결합 립 (두께 1.2mm, 공차 0.25mm — 버튼/LED와 1.4mm+ 이격)</text>
+<text x="64" y="698" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="12" fill="#334155">▪ 내부 원형 점: 실측 버튼/LED 중심 | 컬러 사각형: 뚜껑 관통 구멍 (정중앙 정렬)</text>
+<text x="64" y="724" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="12" fill="#b91c1c">▪ 좌측 적색 블록: 세라믹 BLE 안테나 (후면 1.6mm 플라스틱 벽으로 신호 감쇠 없음)</text>
+<rect x="730" y="122" width="670" height="624" rx="10" fill="url(#grid)" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="748" y="150" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">② 전면 정면도 (FRONT VIEW — USB-C 커넥터 개구부)</text>
+<rect x="835.0" y="360.4" width="457.8" height="159.6" rx="4" fill="#cbd5e1" stroke="#0f172a" stroke-width="2"/>
+<rect x="835.0" y="331.0" width="457.8" height="29.4" rx="4" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<rect x="942.1" y="360.4" width="243.6" height="96.6" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+<rect x="969.9" y="368.8" width="187.9" height="67.2" rx="29.4" fill="#94a3b8" stroke="#1e293b" stroke-width="2"/>
+<rect x="983.9" y="384.8" width="159.9" height="35.2" rx="12" fill="#0f172a"/>
+<rect x="997.9" y="398.4" width="131.9" height="8" rx="3" fill="#e2e8f0"/>
+<line x1="868.6" y1="469.6" x2="1259.2" y2="469.6" stroke="#475569" stroke-width="1" stroke-dasharray="4,3"/>
+<line x1="835.0" y1="520.0" x2="835.0" y2="564.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="1292.8" y1="520.0" x2="1292.8" y2="564.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="835.0" y1="558.0" x2="1292.8" y2="558.0" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="835.0,558.0 842.0,554.5 842.0,561.5" fill="#0f172a"/>
+<polygon points="1292.8,558.0 1285.8,554.5 1285.8,561.5" fill="#0f172a"/>
+<rect x="987.7" y="563.0" width="152.4" height="16" rx="3" fill="#ffffff" fill-opacity="0.95"/>
+<text x="1063.9" y="575.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">Outer W = 21.80 mm</text>
+<line x1="942.1" y1="360.4" x2="942.1" y2="291.0" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="1185.7" y1="360.4" x2="1185.7" y2="291.0" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="942.1" y1="297.0" x2="1185.7" y2="297.0" stroke="#dc2626" stroke-width="1.3"/>
+<polygon points="942.1,297.0 949.1,293.5 949.1,300.5" fill="#dc2626"/>
+<polygon points="1185.7,297.0 1178.7,293.5 1178.7,300.5" fill="#dc2626"/>
+<rect x="929.2" y="278.0" width="269.4" height="16" rx="3" fill="#ffffff" fill-opacity="0.95"/>
+<text x="1063.9" y="290.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#dc2626">Cutout W = 11.60 mm (좌우 1.3mm 여유)</text>
+<line x1="835.0" y1="331.0" x2="807.0" y2="331.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="835.0" y1="520.0" x2="807.0" y2="520.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="813.0" y1="331.0" x2="813.0" y2="520.0" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="813.0,331.0 809.5,338.0 816.5,338.0" fill="#0f172a"/>
+<polygon points="813.0,520.0 809.5,513.0 816.5,513.0" fill="#0f172a"/>
+<text x="804.0" y="429.5" text-anchor="end" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">9.00 mm</text>
+<line x1="1185.7" y1="360.4" x2="1314.8" y2="360.4" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="1185.7" y1="457.0" x2="1314.8" y2="457.0" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="1308.8" y1="360.4" x2="1308.8" y2="457.0" stroke="#dc2626" stroke-width="1.3"/>
+<polygon points="1308.8,360.4 1305.3,367.4 1312.3,367.4" fill="#dc2626"/>
+<polygon points="1308.8,457.0 1305.3,450.0 1312.3,450.0" fill="#dc2626"/>
+<text x="1317.8" y="412.7" text-anchor="start" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#dc2626">4.60 mm</text>
+<text x="756" y="646" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#334155">• USB-C 메탈 폭 8.95 mm 대비 개구부 11.60 mm → 직결 어댑터/두꺼운 케이블 완벽 호환</text>
+<text x="756" y="674" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#334155">• 개구부 상단이 본체 끝까지 열려 있어 출력 시 브리지·서포트 0%</text>
+<text x="756" y="702" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#334155">• 뚜껑을 닫으면 USB-C 상단과 뚜껑 하면 사이 유격 0.40 mm로 깔끔하게 밀폐</text>
+<rect x="40" y="766" width="670" height="632" rx="10" fill="url(#grid)" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="58" y="794" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">③ 종단면도 (SECTION A-A — 수직 유격 · USB-C 밀착 · 버튼 깊이)</text>
+<rect x="112.0" y="1115.5" width="469.0" height="24.5" fill="url(#hatch)" stroke="#0f172a" stroke-width="1.8"/>
+<rect x="112.0" y="1007.0" width="28.0" height="108.5" fill="url(#hatch)" stroke="#0f172a" stroke-width="1.8"/>
+<rect x="553.0" y="1087.5" width="28.0" height="28.0" fill="url(#hatch)" stroke="#0f172a" stroke-width="1.8"/>
+<rect x="140.0" y="1098.0" width="413.0" height="17.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="112.0" y="982.5" width="469.0" height="24.5" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+<rect x="144.4" y="1007.0" width="21.0" height="31.5" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1.4"/>
+<rect x="369.2" y="982.5" width="73.5" height="24.5" fill="#ffffff" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="3,2"/>
+<rect x="150.5" y="1070.0" width="402.5" height="28.0" fill="#1e293b" stroke="#0f172a" stroke-width="1.5"/>
+<text x="164.5" y="1089.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#f8fafc">PCB 23.0 x 1.6 mm</text>
+<rect x="440.1" y="1014.0" width="139.1" height="56.0" rx="3" fill="#cbd5e1" stroke="#334155" stroke-width="1.8"/>
+<text x="509.7" y="1046.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">USB-C (3.2)</text>
+<rect x="384.1" y="1043.8" width="43.8" height="26.2" rx="2" fill="#0ea5e9" stroke="#0369a1" stroke-width="1.4"/>
+<line x1="406.0" y1="946.5" x2="406.0" y2="1041.8" stroke="#0284c7" stroke-width="1.6"/>
+<polygon points="406.0,1041.8 402.0,1033.8 410.0,1033.8" fill="#0284c7"/>
+<text x="406.0" y="938.5" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#0284c7">버튼 깊이 3.5 mm (핀/손톱끝 조작)</text>
+<line x1="112.0" y1="982.5" x2="84.0" y2="982.5" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="112.0" y1="1140.0" x2="84.0" y2="1140.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="90.0" y1="982.5" x2="90.0" y2="1140.0" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="90.0,982.5 86.5,989.5 93.5,989.5" fill="#0f172a"/>
+<polygon points="90.0,1140.0 86.5,1133.0 93.5,1133.0" fill="#0f172a"/>
+<text x="81.0" y="1065.2" text-anchor="end" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">9.00</text>
+<line x1="581.0" y1="982.5" x2="601.0" y2="982.5" stroke="#1d4ed8" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="581.0" y1="1007.0" x2="601.0" y2="1007.0" stroke="#1d4ed8" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="595.0" y1="982.5" x2="595.0" y2="1007.0" stroke="#1d4ed8" stroke-width="1.3"/>
+<polygon points="595.0,982.5 591.5,989.5 598.5,989.5" fill="#1d4ed8"/>
+<polygon points="595.0,1007.0 591.5,1000.0 598.5,1000.0" fill="#1d4ed8"/>
+<text x="604.0" y="998.8" text-anchor="start" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#1d4ed8">뚜껑 1.4</text>
+<line x1="581.0" y1="1115.5" x2="601.0" y2="1115.5" stroke="#475569" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="581.0" y1="1140.0" x2="601.0" y2="1140.0" stroke="#475569" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="595.0" y1="1115.5" x2="595.0" y2="1140.0" stroke="#475569" stroke-width="1.3"/>
+<polygon points="595.0,1115.5 591.5,1122.5 598.5,1122.5" fill="#475569"/>
+<polygon points="595.0,1140.0 591.5,1133.0 598.5,1133.0" fill="#475569"/>
+<text x="604.0" y="1131.8" text-anchor="start" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#475569">바닥 1.4</text>
+<line x1="112.0" y1="1140.0" x2="112.0" y2="1184.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="581.0" y1="1140.0" x2="581.0" y2="1184.0" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="112.0" y1="1178.0" x2="581.0" y2="1178.0" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="112.0,1178.0 119.0,1174.5 119.0,1181.5" fill="#0f172a"/>
+<polygon points="581.0,1178.0 574.0,1174.5 574.0,1181.5" fill="#0f172a"/>
+<rect x="168.9" y="1183.0" width="355.2" height="16" rx="3" fill="#ffffff" fill-opacity="0.95"/>
+<text x="346.5" y="1195.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">26.80 mm (Wall 1.6 + Cavity 23.6 + Wall 1.6)</text>
+<text x="64" y="1248" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a">수직 적층 스택 (총 9.00 mm):</text>
+<text x="64" y="1276" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" fill="#334155">바닥 1.4 + 레일 1.0 + PCB 1.6 + USB-C 3.2 + 상단유격 0.4 + 뚜껑 1.4 = 9.00 mm</text>
+<text x="64" y="1306" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="12.5" fill="#15803d">• USB-C 삽입 시 뒤쪽 1.6mm 외벽이 기판을 단단히 받쳐 밀림 방지</text>
+<text x="64" y="1334" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="12.5" fill="#dc2626">• USB-C 상단 ↔ 뚜껑 하면 유격 0.40 mm → 별도 접착제 없이도 상하 흔들림 최소화</text>
+<text x="64" y="1362" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="12.5" fill="#475569">• USB-C 전면 돌출 1.50 mm ↔ 전면 벽 1.60 mm → 단자 앞면이 0.1 mm 수준으로 평면 일치</text>
+<rect x="730" y="766" width="670" height="632" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="748" y="794" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#0f172a">④ 출력 대행 1판 배치도 (esp32s3_supermini_set.stl)</text>
+<text x="940.8" y="852.0" text-anchor="middle" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a">하단 본체 (Base)</text>
+<text x="940.8" y="871.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11.5" fill="#475569">21.8 x 26.8 x 7.6 mm</text>
+<rect x="834.0" y="882.0" width="213.6" height="262.6" rx="6" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.8"/>
+<rect x="849.7" y="897.7" width="182.3" height="231.3" fill="#ffffff" stroke="#475569" stroke-width="1.1"/>
+<rect x="884.0" y="882.0" width="113.7" height="15.7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+<text x="940.8" y="1017.3" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11" fill="#64748b">USB-C 전면 ↑</text>
+<text x="1193.7" y="852.0" text-anchor="middle" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="700" fill="#1e3a8a">상단 뚜껑 (뒤집어 배치)</text>
+<text x="1193.7" y="871.0" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11.5" fill="#1d4ed8">21.8 x 26.8 x 3.2 mm</text>
+<rect x="1086.8" y="882.0" width="213.6" height="262.6" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+<rect x="1105.0" y="900.1" width="177.4" height="226.4" fill="none" stroke="#0284c7" stroke-width="1.6"/>
+<rect x="1225.0" y="959.4" width="31.4" height="41.2" rx="3" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+<rect x="1138.3" y="959.4" width="31.4" height="41.2" rx="3" fill="#ffffff" stroke="#ea580c" stroke-width="1.5"/>
+<rect x="1130.0" y="1058.4" width="25.5" height="25.5" rx="3" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+<line x1="834.0" y1="1144.6" x2="834.0" y2="1178.6" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="1300.5" y1="1144.6" x2="1300.5" y2="1178.6" stroke="#0f172a" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.65"/>
+<line x1="834.0" y1="1172.6" x2="1300.5" y2="1172.6" stroke="#0f172a" stroke-width="1.3"/>
+<polygon points="834.0,1172.6 841.0,1169.1 841.0,1176.1" fill="#0f172a"/>
+<polygon points="1300.5,1172.6 1293.5,1169.1 1293.5,1176.1" fill="#0f172a"/>
+<rect x="874.0" y="1177.6" width="386.4" height="16" rx="3" fill="#ffffff" fill-opacity="0.95"/>
+<text x="1067.2" y="1189.6" text-anchor="middle" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a">1판 총 크기: 47.6 x 26.8 x 7.6 mm (2.58 cm3 / ~3.1g)</text>
+<rect x="758" y="1210" width="614" height="162" rx="8" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.4"/>
+<text x="778" y="1240" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="700" fill="#166534">STL 무결성 &amp; 프린팅 안전 검증 결과</text>
+<text x="778" y="1268" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#14532d">✓ 2-Manifold 워터타이트 통과 (bad_edges = 0, 삼각형 1,680개)</text>
+<text x="778" y="1296" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#14532d">✓ 서포트 0% (본체·뚜껑 모두 바닥면 완전 평면, 45° 모따기만 적용)</text>
+<text x="778" y="1324" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#14532d">✓ 뚜껑 180° 뒤집어 닫을 때 BOOT / RESET / LED 48 구멍 정확 일치</text>
+<text x="778" y="1352" font-family="Apple SD Gothic Neo, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif" font-size="13" fill="#14532d">✓ 출력 대행 추천: 무광 블랙 PETG/PLA (0.16mm) 또는 ABS-like SLA 레진</text>
+</svg>

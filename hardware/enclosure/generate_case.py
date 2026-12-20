@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-Parametric watertight STL generator for Invisible Hand ESP32-S3 Super Mini (HW-747) enclosure (v3).
+Parametric watertight STL generator for Invisible Hand ESP32-S3 Super Mini enclosure (v4 - Ruler Verified).
 
-Verified directly against the user's exact 9-pin-per-side HW-747 ESP32-S3 Super Mini pinout:
-  - PCB footprint: 23.50 mm (L, Y) x 18.00 mm (W, X) x 1.60 mm (T)  [9 pins/side @ 2.54mm pitch]
-  - Internal cavity: 24.10 mm (L) x 18.60 mm (W) -> fits both 22.52 mm & 23.50 mm revisions cleanly!
-  - USB-C port: centered on front edge (Y=0), overhangs ~1.5 mm -> sits flush with 1.6 mm front wall
-  - BOOT & RST tactile buttons (HW-747 layout, aligned with pin 3 [GP1 / 3V3] below USB-C corners):
-      * BOOT plunger center: X_pcb = 4.6 mm (-4.4 mm from center), Y_pcb = 7.2 mm
-      * RST  plunger center: X_pcb = 13.4 mm (+4.4 mm from center), Y_pcb = 7.2 mm
-  - WS2812 RGB LED (GPIO48): lower-right near pin 7 (GP10), X_pcb = 14.4 mm, Y_pcb = 16.8 mm
-  - Ceramic BLE antenna: rear-center (X_pcb = 9.0 mm, Y_pcb = 22.0 mm), clear of metal
+All coordinates measured directly from the user's actual ESP32-S3 Super Mini alongside a mm steel ruler
+(calibration: 22.00 px/mm across 0-50 mm span, 9-pin pitch 20.36 mm vs 8 x 2.54 = 20.32 mm):
+  - PCB size:          23.00 mm (L, v) x 18.00 mm (W, u) x 1.60 mm (T)  [9 pins/side]
+  - USB-C connector:   8.95 mm (W) x 7.95 mm (L) x 3.20 mm (H), overhangs 1.50 mm forward -> flush with 1.6 mm wall
+  - BOOT plunger:      u = 4.20 mm (left of center),  v = 8.40 mm from front PCB edge
+  - RESET plunger:     u = 13.05 mm (right of center), v = 8.40 mm from front PCB edge
+  - WS2812 RGB LED 48: u = 14.20 mm (lower-right),    v = 17.70 mm from front PCB edge
+  - Ceramic Antenna:   u = 3.5..9.5 mm (rear-left),   v = 20.9..22.8 mm (clear of metal)
 
-Generates 3 print-ready, support-free, verified 2-manifold binary STL files:
-  1. esp32s3_supermini_base.stl  - Bottom shell (print flat, zero supports)
-  2. esp32s3_supermini_lid.stl   - Snap-fit top lid (print flat upside-down, zero supports)
-  3. esp32s3_supermini_set.stl   - Complete 1-plate print set (base + lid side-by-side)
+Enclosure dimensions (v4 slim & zero-rattle):
+  - Internal cavity:   23.60 mm (L) x 18.60 mm (W) x 6.20 mm (H)  [0.30 mm clearance/side]
+  - Outer envelope:    26.80 mm (L) x 21.80 mm (W) x 9.00 mm (H)  [slim thumb-sized dongle!]
+  - Support rails:     1.00 mm (H) x 1.50 mm (W) under left/right pin pads (1.0 mm underside air gap)
+  - Vertical stack:    1.4 floor + 1.0 rail + 1.6 PCB + 3.2 USB-C + 0.4 top margin + 1.4 roof = 9.00 mm
 """
 
 from __future__ import annotations
@@ -29,65 +29,88 @@ Vec3 = Tuple[float, float, float]
 Tri = Tuple[Vec3, Vec3, Vec3]
 
 # ---------------------------------------------------------------------------
-# Parametric Dimensions for HW-747 ESP32-S3 Super Mini (all in mm)
+# Ruler-Verified PCB Specs (all in mm; u=width 0..18, v=length 0..23 from USB-C edge)
+# ---------------------------------------------------------------------------
+PCB_W = 18.00
+PCB_L = 23.00
+PCB_T = 1.60
+
+USBC_BODY_W = 8.95
+USBC_BODY_L = 7.95
+USBC_BODY_H = 3.20
+USBC_OVERHANG = 1.50
+
+BOOT_U = 4.20
+BOOT_V = 8.40
+RST_U = 13.05
+RST_V = 8.40
+BTN_HEIGHT = 1.50
+
+LED_U = 14.20
+LED_V = 17.70
+
+ANT_U0, ANT_U1 = 3.50, 9.50
+ANT_V0, ANT_V1 = 20.90, 22.80
+
+# ---------------------------------------------------------------------------
+# Parametric Enclosure Dimensions (all in mm)
 # ---------------------------------------------------------------------------
 WALL = 1.60
 FLOOR = 1.40
 ROOF = 1.40
 
-PCB_W = 18.00
-PCB_L = 23.50
-CAV_CLR_X = 0.30  # Clearance per side on X
-CAV_CLR_Y = 0.30  # Clearance per side on Y
+CAV_CLR_X = 0.30  # 0.30 mm clearance on each X side
+CAV_CLR_Y = 0.30  # 0.30 mm clearance on each Y end
 
 CAV_W = PCB_W + 2 * CAV_CLR_X   # 18.60 mm
-CAV_L = PCB_L + 2 * CAV_CLR_Y   # 24.10 mm (comfortably fits 22.52 - 23.50 mm boards!)
-RAIL_H = 1.00                   # Clears underside pads (B+/B- & inner GPIOs)
-RAIL_W = 1.60                   # Sits strictly under outer 9-pin castellated edges
-CAV_H = 6.80                    # 1.0 rail + 1.6 PCB + 3.2 USB-C + 1.0 clearance
+CAV_L = PCB_L + 2 * CAV_CLR_Y   # 23.60 mm
+RAIL_H = 1.00                   # Underside clearance for B+/B- & inner GPIO pads
+RAIL_W = 1.50                   # Supports only outer gold pin edges
+CAV_H = 6.20                    # 1.0 rail + 1.6 PCB + 3.2 USB-C + 0.4 top margin
 
 OUT_W = CAV_W + 2 * WALL        # 21.80 mm
-OUT_L = CAV_L + 2 * WALL        # 27.30 mm
-BASE_H = FLOOR + CAV_H          # 8.20 mm
-TOTAL_H = BASE_H + ROOF         # 9.60 mm
+OUT_L = CAV_L + 2 * WALL        # 26.80 mm
+BASE_H = FLOOR + CAV_H          # 7.60 mm
+TOTAL_H = BASE_H + ROOF         # 9.00 mm
 
-# PCB origin inside the outer case (pushed forward against front wall so USB-C sits flush!)
+# PCB seated origin inside outer box (pushed forward to front wall so USB-C is flush)
 PCB_X0 = WALL + CAV_CLR_X       # 1.90 mm
 PCB_Y0 = WALL                   # 1.60 mm
 
-# USB-C cutout on Y = 0 front wall
-USBC_W = 11.60
-USBC_Z0 = FLOOR + RAIL_H + 0.60
-USBC_Z1 = BASE_H                # Open to top edge -> 100% support-free printing
+# USB-C front cutout (Y = 0 wall, open to top of base shell -> 100% support-free!)
+USBC_CUT_W = 11.60
+USBC_Z0 = FLOOR + RAIL_H + 0.60  # 3.00 mm (clears PCB bottom & centers on USB-C collar)
+USBC_Z1 = BASE_H                 # 7.60 mm (cutout height = 4.60 mm + roof notch = clean plug entry)
 
 # Lid inner friction-fit alignment lip
 LIP_TOL = 0.25
 LIP_THK = 1.20
 LIP_H = 1.80
 
-# Exact HW-747 BOOT & RST button slots (aligned with pin 3 [GP1 / 3V3] below USB-C corners)
-BTN_W = 3.20
-BTN_L = 4.40
-BTN_Y_CTR = PCB_Y0 + 7.20       # 8.80 mm from front outer face
-BTN_Y0 = BTN_Y_CTR - BTN_L / 2.0
-BTN_Y1 = BTN_Y_CTR + BTN_L / 2.0
+# Lid BOOT & RST access slots (exact ruler coordinates + generous ±1.1 mm press window)
+BTN_SLOT_W = 3.20
+BTN_SLOT_L = 4.20
+BTN_Y_CTR = PCB_Y0 + BOOT_V      # 10.00 mm from front outer face
+BTN_Y0 = BTN_Y_CTR - BTN_SLOT_L / 2.0
+BTN_Y1 = BTN_Y_CTR + BTN_SLOT_L / 2.0
 
-BOOT_X_CTR = PCB_X0 + 4.60      # 6.50 mm (-4.4 mm from center)
-BOOT_X0 = BOOT_X_CTR - BTN_W / 2.0
-BOOT_X1 = BOOT_X_CTR + BTN_W / 2.0
+BOOT_X_CTR = PCB_X0 + BOOT_U     # 6.10 mm
+BOOT_X0 = BOOT_X_CTR - BTN_SLOT_W / 2.0
+BOOT_X1 = BOOT_X_CTR + BTN_SLOT_W / 2.0
 
-RST_X_CTR = PCB_X0 + 13.40      # 15.30 mm (+4.4 mm from center)
-RST_X0 = RST_X_CTR - BTN_W / 2.0
-RST_X1 = RST_X_CTR + BTN_W / 2.0
+RST_X_CTR = PCB_X0 + RST_U       # 14.95 mm
+RST_X0 = RST_X_CTR - BTN_SLOT_W / 2.0
+RST_X1 = RST_X_CTR + BTN_SLOT_W / 2.0
 
-# Exact HW-747 WS2812 RGB LED (GPIO48) viewport near pin 7 (GP10)
+# Lid WS2812 RGB LED (48) viewport
 LED_S = 2.60
-RGB_LED_X0 = PCB_X0 + 14.40 - LED_S / 2.0
-RGB_LED_X1 = RGB_LED_X0 + LED_S
-RGB_LED_Y0 = PCB_Y0 + 16.80 - LED_S / 2.0
-RGB_LED_Y1 = RGB_LED_Y0 + LED_S
+RGB_LED_X_CTR = PCB_X0 + LED_U   # 16.10 mm
+RGB_LED_Y_CTR = PCB_Y0 + LED_V   # 19.30 mm
+RGB_LED_X0 = RGB_LED_X_CTR - LED_S / 2.0
+RGB_LED_X1 = RGB_LED_X_CTR + LED_S / 2.0
+RGB_LED_Y0 = RGB_LED_Y_CTR - LED_S / 2.0
+RGB_LED_Y1 = RGB_LED_Y_CTR + LED_S / 2.0
 
-# Outer 45-degree printable chamfers
 CHAMFER = 0.80
 
 
@@ -211,8 +234,8 @@ def apply_outer_chamfer(
 
 
 def generate_base() -> List[Tri]:
-    usbc_x0 = (OUT_W - USBC_W) / 2.0
-    usbc_x1 = (OUT_W + USBC_W) / 2.0
+    usbc_x0 = (OUT_W - USBC_CUT_W) / 2.0
+    usbc_x1 = (OUT_W + USBC_CUT_W) / 2.0
 
     xs = [
         0.0,
@@ -275,8 +298,8 @@ def generate_lid() -> List[Tri]:
     lip_in_y0 = lip_y0 + LIP_THK
     lip_in_y1 = lip_y1 - LIP_THK
 
-    usbc_x0 = (OUT_W - USBC_W) / 2.0
-    usbc_x1 = (OUT_W + USBC_W) / 2.0
+    usbc_x0 = (OUT_W - USBC_CUT_W) / 2.0
+    usbc_x1 = (OUT_W + USBC_CUT_W) / 2.0
 
     def mx(x0: float, x1: float) -> Tuple[float, float]:
         return (OUT_W - x1, OUT_W - x0)
@@ -328,11 +351,9 @@ def generate_lid() -> List[Tri]:
 
     def solid(x: float, y: float, z: float) -> bool:
         if z < ROOF:
-            # BOOT & RST button slots (HW-747 layout: Y=7.2mm, X=4.6 & 13.4mm)
             if BTN_Y0 < y < BTN_Y1:
                 if (boot_lx0 < x < boot_lx1) or (rst_lx0 < x < rst_lx1):
                     return False
-            # WS2812 RGB LED (GPIO48) viewport
             if RGB_LED_Y0 < y < RGB_LED_Y1 and rgb_lx0 < x < rgb_lx1:
                 return False
             return True
@@ -439,17 +460,17 @@ def main() -> None:
     write_binary_stl(
         os.path.join(out_dir, "esp32s3_supermini_base.stl"),
         base,
-        "Invisible Hand ESP32-S3 SuperMini HW-747 Base Shell v3 (mm)",
+        "Invisible Hand ESP32-S3 SuperMini Base Shell v4 Ruler-Verified (mm)",
     )
     write_binary_stl(
         os.path.join(out_dir, "esp32s3_supermini_lid.stl"),
         lid,
-        "Invisible Hand ESP32-S3 SuperMini HW-747 Snap-Fit Lid v3 (mm)",
+        "Invisible Hand ESP32-S3 SuperMini Snap-Fit Lid v4 Ruler-Verified (mm)",
     )
     write_binary_stl(
         os.path.join(out_dir, "esp32s3_supermini_set.stl"),
         combined,
-        "Invisible Hand ESP32-S3 SuperMini HW-747 Complete 1-Plate Set v3 (mm)",
+        "Invisible Hand ESP32-S3 SuperMini 1-Plate Set v4 Ruler-Verified (mm)",
     )
 
 

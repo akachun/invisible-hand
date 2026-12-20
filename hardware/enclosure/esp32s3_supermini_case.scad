@@ -1,29 +1,29 @@
-// Invisible Hand — ESP32-S3 Super Mini (HW-747, 9 pins/side) Parametric Enclosure v3 (mm)
-// Matched directly to HW-747 pinout: 23.50 x 18.00 mm PCB, BOOT & RST below USB-C corners!
+// Invisible Hand — ESP32-S3 Super Mini Parametric Enclosure v4 (Ruler-Verified, mm)
+// Measured directly off user's steel-ruler photo (22.00 px/mm):
+//   PCB: 23.00 x 18.00 x 1.60 mm (9 pins/side)
+//   BOOT: u=4.20, v=8.40 mm | RESET: u=13.05, v=8.40 mm | RGB LED 48: u=14.20, v=17.70 mm
 
 $fn = 32;
-
-// Render mode: "set" | "base" | "lid"
-part = "set";
+part = "set"; // "set" | "base" | "lid"
 
 wall    = 1.60;
 floor_t = 1.40;
 roof_t  = 1.40;
 
 pcb_w   = 18.00;
-pcb_l   = 23.50;
+pcb_l   = 23.00;
 clr_x   = 0.30;
 clr_y   = 0.30;
 
 cav_w   = pcb_w + 2 * clr_x; // 18.60 mm
-cav_l   = pcb_l + 2 * clr_y; // 24.10 mm
+cav_l   = pcb_l + 2 * clr_y; // 23.60 mm
 rail_h  = 1.00;
-rail_w  = 1.60;
-cav_h   = 6.80;
+rail_w  = 1.50;
+cav_h   = 6.20;
 
 out_w   = cav_w + 2 * wall;  // 21.80 mm
-out_l   = cav_l + 2 * wall;  // 27.30 mm
-base_h  = floor_t + cav_h;   // 8.20 mm
+out_l   = cav_l + 2 * wall;  // 26.80 mm
+base_h  = floor_t + cav_h;   // 7.60 mm (total height with roof = 9.00 mm)
 
 pcb_x0  = wall + clr_x;      // 1.90 mm
 pcb_y0  = wall;              // 1.60 mm
@@ -35,17 +35,15 @@ lip_tol = 0.25;
 lip_thk = 1.20;
 lip_h   = 1.80;
 
-// Exact HW-747 BOOT & RST buttons (aligned with pin 3 [GP1 / 3V3] below USB-C corners)
 btn_w   = 3.20;
-btn_l   = 4.40;
-btn_y0  = pcb_y0 + 7.20 - btn_l / 2;
-boot_x0 = pcb_x0 + 4.60 - btn_w / 2;
-rst_x0  = pcb_x0 + 13.40 - btn_w / 2;
+btn_l   = 4.20;
+btn_y0  = pcb_y0 + 8.40 - btn_l / 2;
+boot_x0 = pcb_x0 + 4.20 - btn_w / 2;
+rst_x0  = pcb_x0 + 13.05 - btn_w / 2;
 
-// Exact HW-747 WS2812 RGB LED (GPIO48) near pin 7 (GP10)
 led_s      = 2.60;
-rgb_led_x0 = pcb_x0 + 14.40 - led_s / 2;
-rgb_led_y0 = pcb_y0 + 16.80 - led_s / 2;
+rgb_led_x0 = pcb_x0 + 14.20 - led_s / 2;
+rgb_led_y0 = pcb_y0 + 17.70 - led_s / 2;
 
 module rounded_box(w, l, h, r=1.0) {
     hull() {
@@ -68,7 +66,6 @@ module base_shell() {
 }
 
 module top_lid() {
-    // Printed upside-down (mirrored in X so flipping 180° around Y aligns every hole onto PCB!)
     difference() {
         union() {
             rounded_box(out_w, out_l, roof_t, 1.0);
@@ -81,10 +78,8 @@ module top_lid() {
                         cube([usbc_w + 0.8, lip_thk + 2, lip_h + 1]);
                 }
         }
-        // Mirrored BOOT & RST slots
         translate([out_w - (boot_x0 + btn_w), btn_y0, -1]) cube([btn_w, btn_l, roof_t + 2]);
         translate([out_w - (rst_x0 + btn_w),  btn_y0, -1]) cube([btn_w, btn_l, roof_t + 2]);
-        // Mirrored WS2812 RGB LED (GPIO48) viewport
         translate([out_w - (rgb_led_x0 + led_s), rgb_led_y0, -1]) cube([led_s, led_s, roof_t + 2]);
     }
 }
