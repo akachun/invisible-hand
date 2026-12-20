@@ -45,11 +45,24 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// Hardware Pins (ESP32-S3 Super Mini)
+// Hardware Pins (Board-specific overrides in platformio.ini)
 // ---------------------------------------------------------------------------
-// BOOT button on ESP32-S3 Super Mini is GPIO 0 (active LOW)
+// Physical button (active LOW):
+//   - ESP32-S3 Super Mini : GPIO 0 (BOOT)
+//   - M5Stack AtomS3U     : GPIO 41 (SW)
+//   - LILYGO T-Dongle-S3  : GPIO 0 (BOOT)
 #ifndef IH_BUTTON_PIN
 #define IH_BUTTON_PIN 0
+#endif
+
+// Optional LCD Backlight pin to force OFF on boot for stealth operation (-1 = none)
+//   - LILYGO T-Dongle-S3  : GPIO 38 (active-LOW MOSFET -> HIGH = OFF)
+#ifndef IH_LCD_BL_PIN
+#define IH_LCD_BL_PIN -1
+#endif
+
+#ifndef IH_LCD_BL_OFF_LEVEL
+#define IH_LCD_BL_OFF_LEVEL 1
 #endif
 
 #ifndef IH_BTN_PAIR_HOLD_MS

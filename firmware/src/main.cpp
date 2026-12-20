@@ -52,6 +52,12 @@ void handleButton() {
 } // namespace
 
 void setup() {
+#if IH_LCD_BL_PIN >= 0
+    // Keep onboard LCD backlight cleanly OFF in stealth dongle mode
+    pinMode(IH_LCD_BL_PIN, OUTPUT);
+    digitalWrite(IH_LCD_BL_PIN, IH_LCD_BL_OFF_LEVEL);
+#endif
+
     pinMode(IH_BUTTON_PIN, INPUT_PULLUP);
 
     g_keyboard.begin([]() {

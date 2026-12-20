@@ -14,7 +14,7 @@
 ## 프로젝트 구조 (모노레포 — 펌웨어 · Android · iOS 통합)
 
 - [`docs/protocol.md`](docs/protocol.md) — BLE GATT UUID, 바이너리 HID 프로토콜(v2), Vendor HID 프레임 명세
-- [`firmware/`](firmware/) — ESP32-S3 Super Mini PlatformIO 펌웨어 (`supermini_dev` / `supermini_release`)
+- [`firmware/`](firmware/) — ESP32-S3 통합 PlatformIO 펌웨어 (`supermini` / `atoms3u` / `tdongle_s3` 각 `dev`·`release`)
 - [`hardware/enclosure/`](hardware/enclosure/) — ESP32-S3 Super Mini 맞춤형 3D 프린팅 케이스 STL, OpenSCAD 도면, 조감도 및 국내 출력 대행 가이드
 - [`mobile/`](mobile/) — Flutter 크로스플랫폼 앱
   - [`mobile/lib/`](mobile/lib/) — 공통 Dart 코드 (한글 인코더, BLE 컨트롤러, 배치 엔진, UI)
@@ -22,7 +22,7 @@
   - [`mobile/ios/`](mobile/ios/) — iOS 프로젝트 (Xcode / CocoaPods / 무선 배포)
   - [`mobile/test/`](mobile/test/) — 유닛/위젯 테스트 (23개)
 
-## 1. ESP32-S3 Super Mini 펌웨어 빌드 및 업로드
+## 1. ESP32-S3 펌웨어 빌드 및 업로드 (3종 동글 지원)
 
 ### 로컬 설정 (선택)
 ```bash
@@ -30,18 +30,15 @@ cp firmware/include/config_local.h.example firmware/include/config_local.h
 ```
 > 순수 키보드만 노출하고 Vendor HID를 아예 끄려면 `config_local.h`에 `#define IH_ENABLE_VENDOR_HID 0`을 추가합니다.
 
-### 빌드 및 업로드
-`BOOT` 버튼을 누른 채 ESP32-S3를 Mac에 연결한 뒤 업로드하고, 완료 후 케이블을 뺐다 다시 꽂으면 정상 부팅됩니다.
+### 지원 동글별 빌드 프로필 & 업로드 방법
 
-```bash
-cd firmware
+| 동글 모델 | Flash / 버튼 핀 | BLE 이름 | 다운로드 모드 진입 방법 | 실사용 업로드 명령어 (`firmware/` 내) |
+| :--- | :---: | :---: | :--- | :--- |
+| **ESP32-S3 Super Mini** | `4MB` / `GPIO 0` | `InvisibleHand` | `BOOT` 버튼 누른 채 USB 연결 | `pio run -e supermini_release -t upload` |
+| **M5Stack AtomS3U (`K125`)** | `8MB` / `GPIO 41` | `InvisibleHand-Atom` | 측면 리셋 버튼 ~2초 누름 (내부 녹색 LED 점등) | `pio run -e atoms3u_release -t upload` |
+| **LILYGO T-Dongle-S3** | `16MB` / `GPIO 0` | `InvisibleHand-T` | `BOOT` 버튼 누른 채 USB 연결 (LCD 백라이트 스텔스 OFF) | `pio run -e tdongle_s3_release -t upload` |
 
-# 개발용 (USB HID + USB CDC 시리얼 로그)
-pio run -e supermini_dev -t upload
-
-# 실사용 (USB HID 단독 — Boot Keyboard + Vendor HID, 시리얼 포트 숨김)
-pio run -e supermini_release -t upload
-```
+> 디버그 시리얼(USB CDC) 로그가 필요할 때는 `_release` 대신 `_dev` 프로필(`supermini_dev`, `atoms3u_dev`, `tdongle_s3_dev`)을 사용하세요. 업로드 완료 후 USB를 뺐다 다시 꽂으면 정상 부팅됩니다.
 
 ## 2. 모바일 앱 빌드 및 배포 (Android / iOS)
 
