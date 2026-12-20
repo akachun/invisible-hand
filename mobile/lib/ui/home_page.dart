@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../batch/batch_transfer.dart';
 import '../ble/dongle_controller.dart';
 import '../protocol/hangul_encoder.dart';
 import '../protocol/hid_protocol.dart';
@@ -223,9 +224,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      remaining > Duration.zero
-                          ? '남은 시간 ${HangulHidEncoder.formatDurationKo(remaining)} · 대기 ${_ctrl.status.queueUsed}키'
-                          : '타이핑 마무리 중...',
+                      () {
+                        if (_ctrl.isVendorHidStreaming) {
+                          final speed = LiveThroughputTracker.formatSpeed(
+                            _ctrl.liveBytesPerSec,
+                          );
+                          final done = BatchTransferBuilder.formatBytes(
+                            _ctrl.vendorHidDeliveredBytes,
+                          );
+                          final total = BatchTransferBuilder.formatBytes(
+                            _ctrl.vendorHidTotalBytes,
+                          );
+                          return remaining > Duration.zero
+                              ? '$speed · $done / $total · 남은 약 ${HangulHidEncoder.formatDurationKo(remaining)}'
+                              : '바이너리 스트리밍 마무리 중... ($done / $total)';
+                        }
+                        return remaining > Duration.zero
+                            ? '남은 시간 ${HangulHidEncoder.formatDurationKo(remaining)} · 대기 ${_ctrl.status.queueUsed}키'
+                            : '타이핑 마무리 중...';
+                      }(),
                       style: const TextStyle(
                         color: Colors.white38,
                         fontSize: 13,

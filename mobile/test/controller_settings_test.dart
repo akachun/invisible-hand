@@ -75,4 +75,35 @@ void main() {
       );
     });
   });
+
+  group('LiveThroughputTracker', () {
+    test('measures real-time speed and produces accurate remaining ETA', () {
+      final t0 = DateTime(2026, 12, 20, 12, 0, 0);
+      final tracker = LiveThroughputTracker();
+      tracker.start(200000, now: t0); // 200 KB total
+
+      // 1 second elapsed -> 10 KB sent => 10,000 B/s
+      tracker.recordSent(10000, now: t0.add(const Duration(seconds: 1)));
+      expect(tracker.hasMeasurement, isTrue);
+      expect(tracker.bytesPerSec, closeTo(10000.0, 1.0));
+      // 190 KB unsent + 10 KB in dongle buffer = 200 KB / 10 KB/s = 20s
+      expect(
+        tracker.estimateRemaining(donglePendingBytes: 10000).inSeconds,
+        20,
+      );
+
+      // Pause for 15s waiting for Stage-1 handshake, then resetWindow -> must NOT poison EMA
+      tracker.resetWindow(now: t0.add(const Duration(seconds: 16)));
+      tracker.recordSent(20000, now: t0.add(const Duration(seconds: 17)));
+      expect(tracker.bytesPerSec, closeTo(10000.0, 1.0));
+      // 180 KB remaining / 10 KB/s = 18s
+      expect(tracker.estimateRemaining().inSeconds, 18);
+    });
+
+    test('formats speeds cleanly in B/s and KB/s', () {
+      expect(LiveThroughputTracker.formatSpeed(0), '측정 중...');
+      expect(LiveThroughputTracker.formatSpeed(680), '680 B/s');
+      expect(LiveThroughputTracker.formatSpeed(12698), '12.4 KB/s');
+    });
+  });
 }

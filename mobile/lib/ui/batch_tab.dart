@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -37,6 +39,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   String? _batchStatus;
   String? _batchError;
   DateTime? _transferStartedAt;
+  Timer? _uiTicker;
   bool _showCommandPreview = false;
   bool _sortBySize = true;
   bool _useVendorHid = true;
@@ -64,10 +67,19 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
         ? BatchShell.macosTerminal
         : BatchShell.windowsPowerShell;
     _ctrl.addListener(_onCtrlChanged);
+    _uiTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted &&
+          (_runningBatch ||
+              _ctrl.isVendorHidStreaming ||
+              _ctrl.status.burstUsed > 0)) {
+        setState(() {});
+      }
+    });
   }
 
   @override
   void dispose() {
+    _uiTicker?.cancel();
     _ctrl.removeListener(_onCtrlChanged);
     _dirController.dispose();
     super.dispose();
@@ -227,6 +239,10 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
       }
 
       final elapsed = DateTime.now().difference(startedAt);
+      final elapsedSec = elapsed.inMilliseconds / 1000.0;
+      final avgSpeed = elapsedSec > 0.1
+          ? LiveThroughputTracker.formatSpeed(plan.compressedBytes / elapsedSec)
+          : '';
       setState(() {
         _initSent = true;
         _finalized = true;
@@ -235,7 +251,8 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
           c.state = BatchChunkState.done;
         }
         _batchStatus =
-            '[$startLabel 시작 · 총 ${HangulHidEncoder.formatDurationKo(elapsed)} 소요] '
+            '[$startLabel 시작 · 총 ${HangulHidEncoder.formatDurationKo(elapsed)} 소요'
+            '${avgSpeed.isNotEmpty ? ' · 평균 $avgSpeed' : ''}] '
             'Vendor HID 바이너리 전송 완료! PC에서 "OK_EXTRACTED: ${plan.outputDir}"를 확인하세요.';
       });
     } finally {
@@ -1041,7 +1058,9 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                 );
               }).toList(),
             ),
-            if (_runningBatch || _ctrl.status.burstUsed > 0) ...[
+            if (_runningBatch ||
+                _ctrl.isVendorHidStreaming ||
+                _ctrl.status.burstUsed > 0) ...[
               const SizedBox(height: 12),
               LinearProgressIndicator(value: _ctrl.overallTypingProgress),
               const SizedBox(height: 4),
@@ -1050,6 +1069,24 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                   final elapsedPrefix = _transferStartedAt == null
                       ? ''
                       : '[시작 ${_formatClock(_transferStartedAt!)} · 경과 ${HangulHidEncoder.formatDurationKo(DateTime.now().difference(_transferStartedAt!))}] ';
+                  if (_ctrl.isVendorHidStreaming) {
+                    final delivered = BatchTransferBuilder.formatBytes(
+                      _ctrl.vendorHidDeliveredBytes,
+                    );
+                    final total = BatchTransferBuilder.formatBytes(
+                      _ctrl.vendorHidTotalBytes,
+                    );
+                    if (_ctrl.isWaitingForVendorPeer) {
+                      return '${elapsedPrefix}PC 수신기 준비 중... (버퍼 적재 ${BatchTransferBuilder.formatBytes(_ctrl.vendorHidSentBytes)} / $total)';
+                    }
+                    final speedStr = LiveThroughputTracker.formatSpeed(
+                      _ctrl.liveBytesPerSec,
+                    );
+                    final etaStr = HangulHidEncoder.formatDurationKo(
+                      _ctrl.estimatedRemainingDuration,
+                    );
+                    return '${elapsedPrefix}초고속 스트리밍 중 · $speedStr · $delivered / $total · 남은 약 $etaStr';
+                  }
                   return _ctrl.status.burstUsed > 0
                       ? '${elapsedPrefix}동글 단독 타이핑 중... 남은 ${HangulHidEncoder.formatDurationKo(_ctrl.estimatedRemainingDuration)} (잔여 ${_ctrl.status.burstUsed}자)'
                       : '${elapsedPrefix}남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (대기 ${_ctrl.status.totalPendingKeys}키)';
