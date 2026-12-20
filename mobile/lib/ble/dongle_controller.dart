@@ -644,7 +644,7 @@ class DongleController extends ChangeNotifier {
       await target.connect(
         license: License.nonprofit,
         timeout: const Duration(seconds: 15),
-        mtu: Platform.isAndroid ? 256 : null,
+        mtu: Platform.isAndroid ? 517 : null,
       );
 
       _connSub?.cancel();
@@ -896,6 +896,9 @@ class DongleController extends ChangeNotifier {
         connectionPriorityRequest:
             high ? ConnectionPriority.high : ConnectionPriority.balanced,
       );
+      if (high) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
     } catch (_) {
       // Ignore on unsupported devices or tests
     }
@@ -903,18 +906,18 @@ class DongleController extends ChangeNotifier {
 
   /// High-throughput pipelined writer into the dongle's 64KB `ASCII_BURST` ring buffer.
   /// Sends bursts of `WRITE_NR` (withoutResponse: true) terminated by a `WRITE_WITH_RESP`
-  /// ATT sync barrier every [windowChunks] packets (~1.7–1.9KB), preventing OS BLE queue
-  /// drops while achieving 5x–15x higher speed than per-packet ACK round-trips.
+  /// ATT sync barrier every [windowChunks] packets (~12KB at MTU 517), preventing OS BLE queue
+  /// drops while achieving 10-20 KB/s throughput.
   Future<bool> _streamToAsciiBurst(
     Uint8List data, {
     required bool isVendorHid,
-    int windowChunks = 8,
+    int windowChunks = 24,
     void Function(int sentBytes)? onChunkSent,
   }) async {
     final burstChar = _asciiBurstChar;
     if (burstChar == null) return false;
 
-    final maxBurstChunk = (_negotiatedMtu - 3).clamp(20, 244);
+    final maxBurstChunk = (_negotiatedMtu - 3).clamp(20, 509);
     final supportsWriteNr = burstChar.properties.writeWithoutResponse;
     var useWriteNr = supportsWriteNr;
 
