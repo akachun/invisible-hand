@@ -41,6 +41,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
   DateTime? _transferStartedAt;
   Timer? _uiTicker;
   bool _showCommandPreview = false;
+  bool _showChunkChips = false;
   bool _sortBySize = true;
   bool _useVendorHid = true;
   bool _vendorHidLoadedInShell = false;
@@ -168,7 +169,10 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
         outputDir: _dirController.text,
         chunkBase64Chars: _chunkSizeChars,
       );
-      setState(() => _plan = plan);
+      setState(() {
+        _plan = plan;
+        _showChunkChips = plan.chunks.length <= 12;
+      });
     } catch (e) {
       setState(() {
         _plan = null;
@@ -1038,30 +1042,10 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                   ),
               ],
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: plan.chunks.map((c) {
-                final (icon, color) = switch (c.state) {
-                  BatchChunkState.done => (Icons.check_circle, Colors.green),
-                  BatchChunkState.sending => (Icons.sync, cs.primary),
-                  BatchChunkState.failed => (Icons.error, cs.error),
-                  BatchChunkState.pending =>
-                    (Icons.hourglass_empty, cs.outline),
-                };
-                return ActionChip(
-                  avatar: Icon(icon, size: 16, color: color),
-                  label: Text('#${c.index}'),
-                  tooltip: '탭하여 청크 #${c.index}만 단독 재전송',
-                  onPressed: canStart ? () => _resendSingleChunk(c) : null,
-                );
-              }).toList(),
-            ),
             if (_runningBatch ||
                 _ctrl.isVendorHidStreaming ||
                 _ctrl.status.burstUsed > 0) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               LinearProgressIndicator(value: _ctrl.overallTypingProgress),
               const SizedBox(height: 4),
               Text(
@@ -1085,11 +1069,11 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                     final etaStr = HangulHidEncoder.formatDurationKo(
                       _ctrl.estimatedRemainingDuration,
                     );
-                    return '${elapsedPrefix}초고속 스트리밍 중 · $speedStr · $delivered / $total · 남은 약 $etaStr';
+                    return '$elapsedPrefix초고속 스트리밍 중 · $speedStr · $delivered / $total · 남은 약 $etaStr';
                   }
                   return _ctrl.status.burstUsed > 0
-                      ? '${elapsedPrefix}동글 단독 타이핑 중... 남은 ${HangulHidEncoder.formatDurationKo(_ctrl.estimatedRemainingDuration)} (잔여 ${_ctrl.status.burstUsed}자)'
-                      : '${elapsedPrefix}남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (대기 ${_ctrl.status.totalPendingKeys}키)';
+                      ? '$elapsedPrefix동글 단독 타이핑 중... 남은 ${HangulHidEncoder.formatDurationKo(_ctrl.estimatedRemainingDuration)} (잔여 ${_ctrl.status.burstUsed}자)'
+                      : '$elapsedPrefix남은 전체 예상: ${HangulHidEncoder.formatDurationKo(remainingEta)} (대기 ${_ctrl.status.totalPendingKeys}키)';
                 }(),
                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
               ),
@@ -1175,7 +1159,134 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                 label: const Text('SHA-256 검증 & 압축 해제만 재실행'),
               ),
             ],
-            const SizedBox(height: 6),
+            const Divider(height: 20),
+            Builder(
+              builder: (context) {
+                final failedChunks = plan.chunks
+                    .where((c) => c.state == BatchChunkState.failed)
+                    .length;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(
+                          () => _showChunkChips = !_showChunkChips),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 6, horizontal: 2),
+                        child: Row(
+                          children: [
+                            Icon(
+                              _showChunkChips
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              size: 18,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '청크 개별 목록 ($doneChunks/${plan.chunks.length} 완료'
+                                '${failedChunks > 0 ? ' · 실패 $failedChunks' : ''})',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: failedChunks > 0
+                                      ? cs.error
+                                      : cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _showChunkChips ? '접기' : '펼치기',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_showChunkChips) ...[
+                      const SizedBox(height: 6),
+                      if (plan.chunks.length <= 30)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: plan.chunks.map((c) {
+                            final (icon, color) = switch (c.state) {
+                              BatchChunkState.done =>
+                                (Icons.check_circle, Colors.green),
+                              BatchChunkState.sending =>
+                                (Icons.sync, cs.primary),
+                              BatchChunkState.failed =>
+                                (Icons.error, cs.error),
+                              BatchChunkState.pending =>
+                                (Icons.hourglass_empty, cs.outline),
+                            };
+                            return ActionChip(
+                              avatar: Icon(icon, size: 16, color: color),
+                              label: Text('#${c.index}'),
+                              tooltip: '탭하여 청크 #${c.index}만 단독 재전송',
+                              onPressed: canStart
+                                  ? () => _resendSingleChunk(c)
+                                  : null,
+                            );
+                          }).toList(),
+                        )
+                      else
+                        SizedBox(
+                          height: 180,
+                          child: GridView.builder(
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 86,
+                              mainAxisExtent: 34,
+                              crossAxisSpacing: 6,
+                              mainAxisSpacing: 6,
+                            ),
+                            itemCount: plan.chunks.length,
+                            itemBuilder: (ctx, idx) {
+                              final c = plan.chunks[idx];
+                              final (icon, color) = switch (c.state) {
+                                BatchChunkState.done =>
+                                  (Icons.check_circle, Colors.green),
+                                BatchChunkState.sending =>
+                                  (Icons.sync, cs.primary),
+                                BatchChunkState.failed =>
+                                  (Icons.error, cs.error),
+                                BatchChunkState.pending =>
+                                  (Icons.hourglass_empty, cs.outline),
+                              };
+                              return OutlinedButton.icon(
+                                onPressed: canStart
+                                    ? () => _resendSingleChunk(c)
+                                    : null,
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: Icon(icon, size: 14, color: color),
+                                label: Text(
+                                  '#${c.index}',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 4),
             TextButton.icon(
               onPressed: () =>
                   setState(() => _showCommandPreview = !_showCommandPreview),
