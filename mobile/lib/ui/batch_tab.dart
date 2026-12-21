@@ -904,7 +904,7 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                           ? null
                           : (v) => setState(() => _useVendorHid = v),
                       title: const Text(
-                        '초고속 Vendor HID 모드 (10~20KB/s · 용량 무제한)',
+                        '초고속 Vendor HID 모드 (단방향 IN-Only · ~13KB/s)',
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
@@ -912,9 +912,9 @@ class _BatchTransferTabState extends State<BatchTransferTab> {
                       ),
                       subtitle: Text(
                         _ctrl.supportsVendorHid
-                            ? '동글 지원됨 · USB 저장장치/COM 없이 hid.dll로 초고속 바이너리 전송 (차단 PC에서는 끄기)'
+                            ? '동글 지원됨 · Output=0 읽기 전용(IN-Only) 단방향 바이너리 전송 (차단 PC에서는 끄기)'
                             : (_ctrl.isConnected
-                                ? '동글에 v0.5.0 펌웨어 업데이트 시 활성화됩니다 (현재는 순수 키보드 모드로 동작)'
+                                ? '동글에 v0.6.0+ 펌웨어 업데이트 시 활성화됩니다 (현재는 순수 키보드 모드로 동작)'
                                 : '동글 연결 후 자동 감지됩니다 (보안 차단 PC에서는 끄고 순수 키보드 사용)'),
                         style: const TextStyle(fontSize: 11),
                       ),

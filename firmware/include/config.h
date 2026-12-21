@@ -73,8 +73,8 @@
 #define IH_BTN_RESET_HOLD_MS 10000UL
 #endif
 
-// Enable composite Vendor HID channel (Report ID 6, 64B IN/OUT) alongside Boot Keyboard
-// for optional 10-30 KB/s binary file transfer on Windows (driverless hidusb.sys, no MSC/CDC).
+// Enable unidirectional IN-Only Vendor HID channel (Report ID 6, 64B IN, Output=0, Feature=0)
+// alongside Boot Keyboard for optional high-speed binary transfer (driverless hidusb.sys, read-only).
 #ifndef IH_ENABLE_VENDOR_HID
 #define IH_ENABLE_VENDOR_HID 1
 #endif

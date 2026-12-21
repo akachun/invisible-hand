@@ -19,7 +19,7 @@ public:
     void sendRaw(uint8_t modifiers, uint8_t usageId);
     void releaseAll();
 
-    // High-speed 63-byte Vendor HID Input Report (Report ID 6, 64B total on USB)
+    // High-speed 63-byte Vendor HID IN-Only Report (Report ID 6, 64B IN, Output=0, Feature=0)
     bool isVendorHidEnabled() const;
     bool sendVendorReport(const uint8_t payload[63]);
 
@@ -33,7 +33,6 @@ public:
 private:
     static void usbEventCallback(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
     static void ledEventCallback(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
-    static void vendorOutputCallback(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
 
     StateCallback onStateChanged_;
     VendorReadyCallback onVendorReady_;

@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-`Invisible Hand` bridges a smartphone (iOS / Android) over **BLE GATT** to an **ESP32-S3** dongle presenting itself as a standard **USB HID Boot Keyboard** (Report ID `1`) plus an optional **Vendor HID** channel (Report ID `6`, 64-byte IN/OUT, Usage Page `0xFF00`) within the same single USB HID interface (zero drivers, zero USB Mass Storage, zero COM ports).
+`Invisible Hand` bridges a smartphone (iOS / Android) over **BLE GATT** to an **ESP32-S3** dongle presenting itself as a standard **USB HID Boot Keyboard** (Report ID `1`) plus an optional **unidirectional IN-Only Vendor HID** channel (Report ID `6`, 64-byte IN, `OutputReportByteLength = 0`, `FeatureReportByteLength = 0`, Usage Page `0xFF00`) within the same single USB HID interface (zero drivers, zero USB Mass Storage, zero COM ports, zero 64B PC→Dongle write path).
 
 - **Korean (Hangul) decomposition**, OS-specific IME key selection (Windows / macOS), and typing timing profiles are computed on the smartphone client and streamed as compact binary HID commands.
 - The ESP32-S3 firmware remains lightweight, deterministic, and OS-agnostic while providing hardware-accurate keystroke timing, 64KB autonomous SRAM spooling, optional 10–20 KB/s Vendor HID binary streaming, real-time PC keyboard LED state feedback, and BLE bonding security.
@@ -81,7 +81,7 @@ Commands written to `CONTROL` execute **immediately** (bypassing the typing queu
 | `0x03` | `RELEASE_ALL` | — | Immediately release all keys (does not clear queue). |
 | `0x04` | `PING_STATUS` | — | Force an immediate `STATUS` notification. |
 | `0x05` | `SET_BURST_TIMING` | `<press_ms:u8> <gap_ms:u8> <enter_gap_ms:u8> [flags:u8]` | Configure `ASCII_BURST` timings (`press/gap`: `0..50ms`, `enter`: `5..250ms`). Optional `flags` bit 0 (`0x01`) enables 1-Key Rollover pipelining. |
-| `0x06` | `START_RAW_HID` | `<total_bytes:u32_le>` | Arm Vendor HID binary streaming mode: after Priority-1 `HID_CMD` drains and PC sends `"IHGO"` on Report ID 6, routes `ASCII_BURST` bytes directly over USB Vendor HID until `total_bytes` + EOF. |
+| `0x06` | `START_RAW_HID` | `<total_bytes:u32_le>` | Arm IN-Only Vendor HID binary streaming mode: after Priority-1 `HID_CMD` drains and PC toggles standard Keyboard ScrollLock LED (1-bit ready edge), routes `ASCII_BURST` bytes directly over USB Vendor HID IN (`Report ID 6`, `Output=0, Feature=0`) until `total_bytes` + EOF. |
 | `0x07` | `STOP_RAW_HID` | — | Exit Vendor HID binary streaming mode and clear the 64KB ring buffer. |
 | `0xFE` | `REBOOT` | — | Restart ESP32-S3 cleanly. |
 | `0xFF` | `ENTER_BOOTLOADER` | — | Reboot ESP32-S3 into USB ROM Download Mode (useful for flashing `release` builds). |

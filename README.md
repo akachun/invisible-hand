@@ -2,11 +2,11 @@
 
 스마트폰(iOS / Android)에서 복사한 텍스트·클립보드(한글/영문/특수문자) 및 ZIP/다중 파일 배치를 **BLE**로 **ESP32-S3 USB 동글**에 전송해, PC에 **별도 드라이버/프로그램 설치 없이** 전달하는 프라이빗 프로젝트입니다.
 
-## 주요 기능 (`v0.5.1`)
-- **표준 USB HID Boot Keyboard + 선택형 Vendor HID (Report ID 6):** PC에 드라이버/저장장치(MSC)/시리얼(COM) 없이 즉시 인식됩니다.
+## 주요 기능 (`v0.6.0`)
+- **표준 USB HID Boot Keyboard + 선택형 단방향 IN-Only Vendor HID (Report ID 6):** PC에 드라이버/저장장치(MSC)/시리얼(COM) 없이 즉시 인식되며, Vendor HID는 최소 권한 원칙에 따라 **`Output = 0, Feature = 0` 읽기 전용(IN-Only)**으로 구성되어 64바이트 PC→동글 반출 경로가 존재하지 않습니다.
 - **텍스트·클립보드 타이핑:** 한글 두벌식(KS X 5002) 자모 분해, Windows/macOS별 한·영 전환 키 및 설정 자동 저장, 백틱(`` ` ``)/백슬래시(`\`) 영문 자동 전환, PC CapsLock LED 동기화, 멀티 동글 별칭/OS 매핑, 실시간 예상 소요시간 및 비상 중단(Abort).
 - **ZIP/다중 파일 배치 전송 (2가지 모드):**
-  1. **초고속 Vendor HID 모드 (Windows PowerShell 옵션 · 10~20 KB/s · 용량 무제한):** Windows 기본 `hidusb.sys` 드라이버(`hid.dll`)를 통해 Raw 바이너리를 직접 스트리밍합니다. 같은 PowerShell 창에서 2회차부터는 수신기 재로드 없이 수 초~수십 초 내에 대용량 레포를 전송합니다.
+  1. **초고속 단방향 IN-Only Vendor HID 모드 (Windows PowerShell 옵션 · 실측 ~13.3 KB/s · 용량 무제한):** Windows 기본 `hidusb.sys` (`GENERIC_READ` 전용, `WriteFile` 미사용)와 표준 키보드 `ScrollLock` 1비트 시작 신호로 Raw 바이너리를 단방향 스트리밍합니다. 같은 PowerShell 창에서 2회차부터는 수신기 재로드 없이 바로 전송합니다.
   2. **순수 키보드 폴백 모드 (보안 차단 환경 / macOS / CMD):** Windows에서는 제로-리페인트 `Form.KeyPress` + `StringBuilder` 팝업으로 Windows Terminal 4KB ConPTY 병목을 우회하고(실측 ~43 c/s 무오타), 동글 64KB 스풀에 적재해 스마트폰 화면이 꺼져도 끝까지 단독 완주합니다.
 - **레포 다이어트 & 고압축:** `.git`/`node_modules`/빌드 폴더/미디어·바이너리·소스맵 원클릭 제외(`코드만 선택`), 용량 큰 순 정렬, `BZip2 L9` vs `GZip L9` 자동 최적 압축, SHA-256 무결성 검증 및 PC 내장 `tar -xf` 자동 해제.
 - **보안:** BLE LE Secure Connections (LESC ECDH P-256) + Bonding + 암호화 전용 GATT + 물리 `BOOT` 버튼 페어링 게이트(`supermini_release`).

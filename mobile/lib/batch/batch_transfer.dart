@@ -600,11 +600,13 @@ class BatchTransferBuilder {
     return '$b64\n';
   }
 
-  /// C# 5 compatible Vendor HID receiver class (`IH.V`) using Windows built-in `hid.dll`,
-  /// `setupapi.dll`, and `kernel32.dll` (zero drivers, zero admin, zero USB Mass Storage).
+  /// C# 5 compatible Read-Only (`IN-Only`) Vendor HID receiver class (`IH.R`) using Windows
+  /// built-in `hid.dll`, `setupapi.dll`, `kernel32.dll`, and `user32.dll` (zero drivers, zero
+  /// admin, zero `WriteFile`, strictly `GENERIC_READ` on `Output=0, Feature=0` collection).
+  /// Signals readiness via a 1-bit standard Keyboard ScrollLock LED toggle and restores it in `finally`.
   static const String _psVendorHidCSharp =
       'using System;using System.Text;using System.Runtime.InteropServices;'
-      'namespace IH{public static class V{'
+      'namespace IH{public static class R{'
       '[StructLayout(LayoutKind.Sequential)]struct D{public uint s;public Guid g;public uint f;public IntPtr r;}'
       '[DllImport("hid.dll")]static extern void HidD_GetHidGuid(out Guid g);'
       '[DllImport("hid.dll")]static extern bool HidD_GetPreparsedData(IntPtr h,out IntPtr p);'
@@ -618,8 +620,9 @@ class BatchTransferBuilder {
       '[DllImport("setupapi.dll")]static extern bool SetupDiDestroyDeviceInfoList(IntPtr s);'
       '[DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern IntPtr CreateFileW(string p,uint a,uint sh,IntPtr sc,uint dp,uint fl,IntPtr t);'
       '[DllImport("kernel32.dll")]static extern bool ReadFile(IntPtr h,byte[] b,uint n,out uint r,IntPtr o);'
-      '[DllImport("kernel32.dll")]static extern bool WriteFile(IntPtr h,byte[] b,uint n,out uint w,IntPtr o);'
       '[DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);'
+      '[DllImport("user32.dll")]static extern void keybd_event(byte v,byte s,uint f,IntPtr e);'
+      'static void Sl(){keybd_event(0x91,0x46,0,IntPtr.Zero);keybd_event(0x91,0x46,2,IntPtr.Zero);}'
       'public static byte[] Recv(int total){'
       'IntPtr Z=IntPtr.Zero,M=new IntPtr(-1),h=M;'
       'Guid g;HidD_GetHidGuid(out g);'
@@ -631,16 +634,14 @@ class BatchTransferBuilder {
       'try{Marshal.WriteInt32(p,IntPtr.Size==8?8:6);'
       'if(SetupDiGetDeviceInterfaceDetailW(s,ref d,p,rq,out rq,Z))path=Marshal.PtrToStringUni(new IntPtr(p.ToInt64()+4));}'
       'finally{Marshal.FreeHGlobal(p);}if(path==null)continue;'
-      'IntPtr c=CreateFileW(path,0xC0000000u,3u,Z,3u,0u,Z);if(c==M)continue;'
+      'IntPtr c=CreateFileW(path,0x80000000u,3u,Z,3u,0u,Z);if(c==M)continue;'
       'IntPtr pp=Z;bool ok=false;'
       'if(HidD_GetPreparsedData(c,out pp)){ushort[] ca=new ushort[32];HidP_GetCaps(pp,ca);HidD_FreePreparsedData(pp);'
-      'if(ca[1]==0xFF00&&ca[2]==64&&ca[3]==64){byte[] ps=new byte[128];'
+      'if(ca[1]==0xFF00&&ca[2]==64&&ca[3]==0&&ca[4]==0){byte[] ps=new byte[128];'
       'if(HidD_GetProductString(c,ps,128)&&Encoding.Unicode.GetString(ps).StartsWith("USB HID Keyboard"))ok=true;}}'
       'if(ok){h=c;break;}CloseHandle(c);}}finally{SetupDiDestroyDeviceInfoList(s);}'
       'if(h==M)throw new Exception("IH_HID_NOT_FOUND");'
-      'try{HidD_SetNumInputBuffers(h,512);'
-      'byte[] go=new byte[64];go[0]=6;go[1]=73;go[2]=72;go[3]=71;go[4]=79;'
-      'uint wr=0;WriteFile(h,go,64,out wr,Z);'
+      'bool sl=false;try{HidD_SetNumInputBuffers(h,512);Sl();sl=true;'
       'byte[] o=new byte[total],rep=new byte[64];int got=0;ushort ex=0;'
       'while(got<total){uint rd=0;'
       'if(!ReadFile(h,rep,64,out rd,Z)||rd<8)throw new Exception("READ_ERR");'
@@ -648,7 +649,7 @@ class BatchTransferBuilder {
       'if(rep[3]==1){ushort sq=(ushort)(rep[4]|(rep[5]<<8));int ln=rep[6];'
       'if(sq!=ex)throw new Exception("SEQ:"+sq+"!="+ex);ex++;'
       'int tk=Math.Min(ln,total-got);Buffer.BlockCopy(rep,7,o,got,tk);got+=tk;}'
-      'else if(rep[3]==2)break;}return o;}finally{CloseHandle(h);}}}}';
+      'else if(rep[3]==2)break;}return o;}finally{if(sl)Sl();CloseHandle(h);}}}}';
 
   static String _buildPsVendorHidScript(
     String outputDir,
@@ -658,12 +659,12 @@ class BatchTransferBuilder {
     required bool includeTypeDef,
   }) {
     final initPart = includeTypeDef
-        ? "if(-not('IH.V' -as [type])){Add-Type -TypeDefinition '$_psVendorHidCSharp'};"
+        ? "if(-not('IH.R' -as [type])){Add-Type -TypeDefinition '$_psVendorHidCSharp'};"
         : '';
     return "$initPart"
         "\$sw=[Diagnostics.Stopwatch]::StartNew();"
         "\$p=Join-Path \$PWD '$archiveFileName';"
-        "[IO.File]::WriteAllBytes(\$p,[IH.V]::Recv($totalBytes));"
+        "[IO.File]::WriteAllBytes(\$p,[IH.R]::Recv($totalBytes));"
         "\$el=[Math]::Round(\$sw.Elapsed.TotalSeconds,2);"
         "\$h=(Get-FileHash \$p -Algorithm SHA256).Hash.ToLower();"
         "if(\$h -eq '$sha256Hex'){"

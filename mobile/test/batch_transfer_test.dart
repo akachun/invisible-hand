@@ -176,7 +176,10 @@ void main() {
             expect(plan.autonomousSetupCommand, contains(plan.sha256Hex));
             expect(plan.vendorHidReceiverScript, isNotNull);
             expect(plan.vendorHidReceiverScript, contains('HidD_GetHidGuid'));
-            expect(plan.vendorHidReceiverScript, contains('IH.V'));
+            expect(plan.vendorHidReceiverScript, contains('IH.R'));
+            expect(plan.vendorHidReceiverScript, contains('0x80000000u'));
+            expect(plan.vendorHidReceiverScript, contains('ca[3]==0&&ca[4]==0'));
+            expect(plan.vendorHidReceiverScript, isNot(contains('WriteFile')));
             expect(plan.vendorHidReceiverScript, contains('tar -xf \$p'));
             expect(plan.vendorHidQuickScript, isNotNull);
             expect(plan.vendorHidQuickScript!.length, lessThan(600));

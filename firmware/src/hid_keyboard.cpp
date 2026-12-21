@@ -4,21 +4,64 @@
 
 #include <Arduino.h>
 #include <USB.h>
+#include <USBHID.h>
 #include <USBHIDKeyboard.h>
-#if IH_ENABLE_VENDOR_HID
-#include <USBHIDVendor.h>
-#endif
 #include <tusb.h>
 #include <esp_system.h>
 #include <soc/rtc_cntl_reg.h>
 #include <soc/soc.h>
+#include <string.h>
 
 namespace ih {
 
 namespace {
 USBHIDKeyboard g_usbKeyboard;
+
 #if IH_ENABLE_VENDOR_HID
-USBHIDVendor g_usbVendor(63, false);
+// Least-Privilege Unidirectional (IN-Only) Vendor HID Top-Level Collection:
+//   - Usage Page: 0xFF00 (Vendor Defined)
+//   - InputReportByteLength:   64 bytes (Report ID 6 + 63B payload, Dongle -> PC)
+//   - OutputReportByteLength:   0 bytes (NO PC -> Dongle 64B write path!)
+//   - FeatureReportByteLength:  0 bytes (NO Feature report control path!)
+// Windows hidusb.sys enforces read-only access at the kernel level (WriteFile/SetFeature rejected).
+class VendorHidInOnly : public USBHIDDevice {
+public:
+    VendorHidInOnly() : hid_() {
+        hid_.addDevice(this, sizeof(kReportDesc));
+    }
+
+    void begin() {
+        hid_.begin();
+    }
+
+    bool sendReport(const uint8_t payload[63]) {
+        return hid_.SendReport(HID_REPORT_ID_VENDOR, payload, 63);
+    }
+
+    uint16_t _onGetDescriptor(uint8_t* dst) override {
+        memcpy(dst, kReportDesc, sizeof(kReportDesc));
+        return sizeof(kReportDesc);
+    }
+
+private:
+    USBHID hid_;
+    static constexpr uint8_t kReportDesc[] = {
+        HID_USAGE_PAGE_N(HID_USAGE_PAGE_VENDOR, 2),
+        HID_USAGE(0x01),
+        HID_COLLECTION(HID_COLLECTION_APPLICATION),
+            HID_REPORT_ID(HID_REPORT_ID_VENDOR)
+            HID_USAGE(0x02),
+            HID_LOGICAL_MIN(0x00),
+            HID_LOGICAL_MAX_N(0x00ff, 2),
+            HID_REPORT_SIZE(8),
+            HID_REPORT_COUNT(63),
+            HID_INPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE),
+        HID_COLLECTION_END
+    };
+};
+
+constexpr uint8_t VendorHidInOnly::kReportDesc[];
+VendorHidInOnly g_usbVendorInOnly;
 #endif
 HidKeyboard* g_instance = nullptr;
 
@@ -47,8 +90,7 @@ void HidKeyboard::begin(StateCallback onStateChanged) {
 
     g_usbKeyboard.begin();
 #if IH_ENABLE_VENDOR_HID
-    g_usbVendor.onEvent(ARDUINO_USB_HID_VENDOR_OUTPUT_EVENT, vendorOutputCallback);
-    g_usbVendor.begin();
+    g_usbVendorInOnly.begin();
 #endif
 #if IH_DEBUG
     IHSerial.begin();
@@ -72,7 +114,7 @@ bool HidKeyboard::sendVendorReport(const uint8_t payload[63]) {
 #if IH_ENABLE_VENDOR_HID
     for (int attempt = 0; attempt < 8; ++attempt) {
         if (waitHidReady(150)) {
-            if (g_usbVendor.write(payload, 63) == 63) {
+            if (g_usbVendorInOnly.sendReport(payload)) {
                 return true;
             }
         }
@@ -163,44 +205,24 @@ void HidKeyboard::ledEventCallback(void* /*arg*/, esp_event_base_t event_base, i
     }
 
     auto* data = static_cast<arduino_usb_hid_keyboard_event_data_t*>(event_data);
+    uint8_t prev = g_instance->ledState_;
     uint8_t leds = data->leds;
-    if (g_instance->ledState_ != leds) {
+    if (prev != leds) {
         g_instance->ledState_ = leds;
-        IH_LOGF("PC Keyboard LEDs updated: 0x%02X (CapsLock=%d)", leds, (leds & LED_BIT_CAPSLOCK) ? 1 : 0);
-        if (g_instance->onStateChanged_) g_instance->onStateChanged_();
-    }
-}
-
-void HidKeyboard::vendorOutputCallback(void* /*arg*/, esp_event_base_t event_base, int32_t event_id, void* event_data) {
+        IH_LOGF("PC Keyboard LEDs updated: 0x%02X (CapsLock=%d, ScrollLock=%d)",
+                leds,
+                (leds & LED_BIT_CAPSLOCK) ? 1 : 0,
+                (leds & LED_BIT_SCROLLLOCK) ? 1 : 0);
 #if IH_ENABLE_VENDOR_HID
-    if (event_base != ARDUINO_USB_HID_VENDOR_EVENTS ||
-        event_id != ARDUINO_USB_HID_VENDOR_OUTPUT_EVENT ||
-        !g_instance || !event_data) {
-        return;
-    }
-
-    auto* data = static_cast<arduino_usb_hid_vendor_event_data_t*>(event_data);
-    // Drain internal USBHIDVendor rx_queue so it never overflows
-    while (g_usbVendor.available() > 0) {
-        g_usbVendor.read();
-    }
-
-    // Check magic handshake: "IHGO"
-    if (data->len >= 4 &&
-        data->buffer[0] == 'I' &&
-        data->buffer[1] == 'H' &&
-        data->buffer[2] == 'G' &&
-        data->buffer[3] == 'O') {
-        IH_LOGF("Vendor HID handshake 'IHGO' received from PC");
-        if (g_instance->onVendorReady_) {
+        // Least-privilege IN-Only start handshake: PC toggles standard Keyboard ScrollLock
+        // (1-bit LED edge) right after opening its GENERIC_READ Vendor HID handle.
+        if (((prev ^ leds) & LED_BIT_SCROLLLOCK) != 0 && g_instance->onVendorReady_) {
+            IH_LOGF("Vendor HID IN-Only ready signal (ScrollLock LED edge) received");
             g_instance->onVendorReady_();
         }
-    }
-#else
-    (void)event_base;
-    (void)event_id;
-    (void)event_data;
 #endif
+        if (g_instance->onStateChanged_) g_instance->onStateChanged_();
+    }
 }
 
 } // namespace ih
