@@ -26,7 +26,7 @@ def _is_in_download_mode(port):
         return False
 
 
-def _enter_download_mode(port):
+def _enter_download_mode(port, explicit=False):
     try:
         import serial
     except ImportError:
@@ -47,7 +47,7 @@ def _enter_download_mode(port):
         except Exception:
             pass
         time.sleep(1.2)
-        new_port = _find_usbmodem_port() or port
+        new_port = port if (explicit and glob.glob(port)) else (_find_usbmodem_port() or port)
         if _is_in_download_mode(new_port):
             return new_port
         port = new_port
@@ -71,6 +71,8 @@ def _enter_download_mode(port):
         pass
 
     time.sleep(1.0)
+    if explicit and glob.glob(port):
+        return port
     return _find_usbmodem_port() or port
 
 
@@ -78,12 +80,13 @@ def before_upload(source, target, env):
     if sys.platform != "darwin":
         return
 
-    port = env.subst("$UPLOAD_PORT") or _find_usbmodem_port()
+    explicit_port = env.subst("$UPLOAD_PORT")
+    port = explicit_port or _find_usbmodem_port()
     if not port:
         return
 
     print(f"[macos_reset] Checking download mode on {port}...")
-    final_port = _enter_download_mode(port)
+    final_port = _enter_download_mode(port, explicit=bool(explicit_port))
     print(f"[macos_reset] Using upload port: {final_port}")
     env.Replace(UPLOAD_PORT=final_port)
 
